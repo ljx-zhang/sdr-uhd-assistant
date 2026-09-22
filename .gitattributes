@@ -1,0 +1,11 @@
+* text=auto
+*.py text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.dox text eol=lf
+*.dox.in text eol=lf
+
+# The verifier hashes exact upstream snapshot bytes. Never rewrite line endings.
+data/uhd-4.5.0.0/snapshot/** -text

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {"triggers": ["调谐", "调频", "重新调谐"], "terms": ["tuning", "tune", "frequency", "settling time", "settle"]},
+    {"triggers": ["射频"], "terms": ["RF", "radio frequency", "front-end"]},
+    {"triggers": ["数字信号处理", "基带"], "terms": ["DSP", "baseband"]},
+    {"triggers": ["本振", "锁定"], "terms": ["local oscillator", "LO", "lo_locked", "lock"]},
+    {"triggers": ["接收", "收流", "采样"], "terms": ["receive", "RX", "recv", "streaming"]},
+    {"triggers": ["启动后", "长时间不调用", "及时调用"], "terms": ["streaming starts", "recv called regularly", "overrun", "stop streaming"]},
+    {"triggers": ["发射", "发送"], "terms": ["transmit", "TX", "send"]},
+    {"triggers": ["溢出", "过载"], "terms": ["overflow", "overrun"]},
+    {"triggers": ["欠载", "下溢"], "terms": ["underflow", "underrun"]},
+    {"triggers": ["线程", "并发", "同时调用"], "terms": ["thread", "thread-safe", "concurrent", "simultaneously"]},
+    {"triggers": ["同步", "同时采样"], "terms": ["synchronization", "synchronize", "aligned"]},
+    {"triggers": ["外部参考", "参考时钟"], "terms": ["external reference", "clock source", "10 MHz"]},
+    {"triggers": ["秒脉冲"], "terms": ["PPS", "pulse per second", "time source"]},
+    {"triggers": ["定时命令", "定时启动", "定时执行"], "terms": ["timed commands", "command time", "time spec", "stream command"]},
+    {"triggers": ["命令队列", "重新排序", "时间戳", "并行执行"], "terms": ["command queue", "command time", "order", "reordering", "serially", "executed"]},
+    {"triggers": ["增益", "天线端口"], "terms": ["gain", "antenna ports", "RF configuration commands"]},
+    {"triggers": ["GPIO"], "terms": ["GPIO", "timed commands", "underlying device", "RFNoC blocks"]},
+    {"triggers": ["设备时间"], "terms": ["device time", "set_time", "time registers"]},
+    {"triggers": ["相位"], "terms": ["phase", "CORDIC", "phase alignment"]},
+    {"triggers": ["网络", "以太网", "传输参数"], "terms": ["network", "Ethernet", "UDP", "transport parameters"]},
+    {"triggers": ["优先", "覆盖"], "terms": ["priority", "overriding", "stream arguments", "device arguments"]},
+    {"triggers": ["缓冲区", "缓存"], "terms": ["buffer", "socket buffer", "frame"]},
+    {"triggers": ["识别", "查找设备"], "terms": ["identification", "device discovery", "find_devices"]},
+    {"triggers": ["序列号"], "terms": ["serial number", "serial"]},
+    {"triggers": ["编译", "构建", "安装"], "terms": ["build", "compile", "install", "CMake"]},
+    {"triggers": ["标准输出"], "terms": ["stdout", "console", "logging"]},
+    {"triggers": ["配置文件"], "terms": ["configuration file", "config", "uhd.conf"]}
+  ]
+}

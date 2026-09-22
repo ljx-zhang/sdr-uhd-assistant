@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "dense_default": {
+    "model": "intfloat/multilingual-e5-small",
+    "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "model_file": "onnx/model.onnx",
+    "tokenizer_file": "onnx/tokenizer.json",
+    "backend": "onnxruntime-cpu",
+    "pooling": "attention-mask mean pooling",
+    "normalize": true,
+    "max_tokens": 512,
+    "license": "MIT"
+  }
+}

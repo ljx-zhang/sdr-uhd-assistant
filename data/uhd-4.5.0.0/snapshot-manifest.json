@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "archive_version": "4.5.0.0-2-gaaa92a167",
+  "commit": "aaa92a16738a6bc2a7c76a4aadb2f0af573d4a38",
+  "html_base_url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/",
+  "source_base_url": "https://raw.githubusercontent.com/EttusResearch/uhd/aaa92a16738a6bc2a7c76a4aadb2f0af573d4a38/host/docs/",
+  "note": "Timestamps are local download completion times. HTML is a text-page snapshot, without linked assets. Source files fetched from pinned commit; full build equivalence not verified.",
+  "files": [
+    {
+      "path": "commit.json",
+      "bytes": 16247,
+      "sha256": "c10dd9ce323872b3884aed0e1418997f039b5e5665bd80cbdae133287b9268d2",
+      "downloaded_at_utc": "2026-09-21T12:49:24.5582304Z"
+    },
+    {
+      "path": "host-LICENSE",
+      "bytes": 796,
+      "sha256": "70bf7e79c8cd73a81f97ce81745ea0719a617eebe299a61868165daeae71fff2",
+      "downloaded_at_utc": "2026-09-21T12:51:12.6365855Z"
+    },
+    {
+      "path": "LICENSE.md",
+      "bytes": 33368,
+      "sha256": "94cc36ada2641d037980bf6c2418a750ac10a115ae11de5a5cda6177769dbd4c",
+      "downloaded_at_utc": "2026-09-21T12:49:25.6623335Z"
+    },
+    {
+      "path": "page_build_guide.html",
+      "bytes": 32895,
+      "sha256": "8a81469269a0fc99c89521d896e3fa56c470f7d7d80d24ae6da8e44f7c0b9cb9",
+      "downloaded_at_utc": "2026-09-21T12:49:23.0947968Z"
+    },
+    {
+      "path": "page_configuration.html",
+      "bytes": 24727,
+      "sha256": "a52c5124af9ec78659220b5e21eb077fb3a345a89a05e5ed78b665274795864f",
+      "downloaded_at_utc": "2026-09-21T12:49:21.5534341Z"
+    },
+    {
+      "path": "page_general.html",
+      "bytes": 21738,
+      "sha256": "26a5381f89c8c7875be547dff5573a2f3dc0df0ba4f6d958b022c32910bf7a65",
+      "downloaded_at_utc": "2026-09-21T12:49:10.9172136Z"
+    },
+    {
+      "path": "page_identification.html",
+      "bytes": 11082,
+      "sha256": "a23c343efffbb7ef3ed3bd5d81f1a70322e9b8b1ceb50066879e4a09033920d4",
+      "downloaded_at_utc": "2026-09-21T12:49:20.3661303Z"
+    },
+    {
+      "path": "page_stream.html",
+      "bytes": 22375,
+      "sha256": "9b6fb79d181d4347d0e5c77376ea0429273acbdf045826432b9088240998d6da",
+      "downloaded_at_utc": "2026-09-21T12:49:13.9664962Z"
+    },
+    {
+      "path": "page_sync.html",
+      "bytes": 17412,
+      "sha256": "6f149a593d50f4a318ffa30c08da34677fb6a2e7a5a595dcce653be347d7585c",
+      "downloaded_at_utc": "2026-09-21T12:49:12.5531943Z"
+    },
+    {
+      "path": "page_timedcmds.html",
+      "bytes": 15311,
+      "sha256": "1df7f1566ecfc9b64ac9b1fed4cbf47edc08ae9846f87f0eed9cf8dcccddb45d",
+      "downloaded_at_utc": "2026-09-21T12:49:15.1703028Z"
+    },
+    {
+      "path": "page_transport.html",
+      "bytes": 20122,
+      "sha256": "a623f538c95daf09c38a0a80b9d05a77f6d251a41cb74c51cea22577e13f8192",
+      "downloaded_at_utc": "2026-09-21T12:49:16.6692223Z"
+    },
+    {
+      "path": "page_usrp_b200.html",
+      "bytes": 22918,
+      "sha256": "38c2b58fb1e8c275aeae45c712d7b6b2fec95e6921fd73c43a64eb4e4e7f744e",
+      "downloaded_at_utc": "2026-09-21T12:49:17.9252210Z"
+    },
+    {
+      "path": "page_usrp_x3x0.html",
+      "bytes": 60799,
+      "sha256": "1e0adb9308368dac0272dcd1069ce8d9bd42eeffdb9432083cc88f460e1cad6a",
+      "downloaded_at_utc": "2026-09-21T12:49:19.1918234Z"
+    },
+    {
+      "path": "tree.json",
+      "bytes": 2013265,
+      "sha256": "ea54d30c6ed42a19ecee1d98b54490d694243f1b467b349152161147d2a49889",
+      "downloaded_at_utc": "2026-09-21T12:49:27.7395532Z"
+    },
+    {
+      "path": "source/build.dox.in",
+      "bytes": 22349,
+      "sha256": "5f97c4e577a9884cd3cb678b4392f796810dfd9b908b36792a9ddcc81c019d5c",
+      "downloaded_at_utc": "2026-09-21T12:50:14.4345707Z"
+    },
+    {
+      "path": "source/configuration.dox",
+      "bytes": 17180,
+      "sha256": "9f2269f08c2e009a4338bca54400de6cd92dbfafc5a95d25f0a5b62097d0e604",
+      "downloaded_at_utc": "2026-09-21T12:50:13.4062562Z"
+    },
+    {
+      "path": "source/general.dox",
+      "bytes": 13298,
+      "sha256": "57422ea281f262fcf762b77d31f67a17ed49d13c4f0f68077d252dbfd0f49aaa",
+      "downloaded_at_utc": "2026-09-21T12:50:03.8010815Z"
+    },
+    {
+      "path": "source/identification.dox",
+      "bytes": 4493,
+      "sha256": "b27e6075febf8851d66d7ac53660a82347ed91224576d004496a999087724d2d",
+      "downloaded_at_utc": "2026-09-21T12:50:12.3112187Z"
+    },
+    {
+      "path": "source/stream.dox",
+      "bytes": 12521,
+      "sha256": "0060e9b07e9bc8a10b51e369b486bcf2889ad0dc1d9f40224965274fdf6ace36",
+      "downloaded_at_utc": "2026-09-21T12:50:06.0746272Z"
+    },
+    {
+      "path": "source/sync.dox",
+      "bytes": 8995,
+      "sha256": "4d540d879e085bb18898e229720aea9f1ad8e2ff00693fff3bb2e1dcbf9c2eb9",
+      "downloaded_at_utc": "2026-09-21T12:50:04.9014085Z"
+    },
+    {
+      "path": "source/timed_cmd.dox",
+      "bytes": 6382,
+      "sha256": "f7787830e2e5e52d3e901f1e473fc89a135f695741af6cacc91b0184e734a4e4",
+      "downloaded_at_utc": "2026-09-21T12:50:07.4193880Z"
+    },
+    {
+      "path": "source/transport.dox",
+      "bytes": 11993,
+      "sha256": "97e9b8347970990b748fe2f64bb7a3d3c84fd05943b0a67aeb3a4e7261f787f3",
+      "downloaded_at_utc": "2026-09-21T12:50:08.6375946Z"
+    },
+    {
+      "path": "source/usrp_b200.dox",
+      "bytes": 15898,
+      "sha256": "0057a73c14394b2472255a26a0682f0ad96a8295bda586f988fbd961842ec216",
+      "downloaded_at_utc": "2026-09-21T12:50:09.8303024Z"
+    },
+    {
+      "path": "source/usrp_x3x0.dox",
+      "bytes": 42080,
+      "sha256": "50afc72a290bf6089155f51eeb266936e028830270f93611c4b9dab4e4331b58",
+      "downloaded_at_utc": "2026-09-21T12:50:11.1910295Z"
+    }
+  ]
+}

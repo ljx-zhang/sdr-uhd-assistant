@@ -1,0 +1,714 @@
+{
+  "schema_version": "0.1",
+  "status": "development_draft_not_gold",
+  "version": "4.5.0.0-2-gaaa92a167",
+  "commit": "aaa92a16738a6bc2a7c76a4aadb2f0af573d4a38",
+  "sources": [
+    {
+      "id": "S01",
+      "title": "General Application Notes",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_general.html",
+      "file": "snapshot/source/general.dox"
+    },
+    {
+      "id": "S02",
+      "title": "Device Synchronization",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_sync.html",
+      "file": "snapshot/source/sync.dox"
+    },
+    {
+      "id": "S03",
+      "title": "Device streaming",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_stream.html",
+      "file": "snapshot/source/stream.dox"
+    },
+    {
+      "id": "S04",
+      "title": "Timed Commands",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_timedcmds.html",
+      "file": "snapshot/source/timed_cmd.dox"
+    },
+    {
+      "id": "S05",
+      "title": "Transport Notes",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_transport.html",
+      "file": "snapshot/source/transport.dox"
+    },
+    {
+      "id": "S06",
+      "title": "USRP B2x0 Series",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_usrp_b200.html",
+      "file": "snapshot/source/usrp_b200.dox"
+    },
+    {
+      "id": "S07",
+      "title": "USRP X3x0 Series",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_usrp_x3x0.html",
+      "file": "snapshot/source/usrp_x3x0.dox"
+    },
+    {
+      "id": "S08",
+      "title": "Device Identification",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_identification.html",
+      "file": "snapshot/source/identification.dox"
+    },
+    {
+      "id": "S09",
+      "title": "Configuring Devices and Streamers",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_configuration.html",
+      "file": "snapshot/source/configuration.dox"
+    },
+    {
+      "id": "S10",
+      "title": "Building and Installing UHD from source",
+      "url": "https://files.ettus.com/manual_archive/v4.5.0.0/html/page_build_guide.html",
+      "file": "snapshot/source/build.dox.in"
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q01",
+      "split": "dev",
+      "question": "USRP 调谐时，RF 与 DSP 两阶段如何分工？",
+      "reference_answer": "RF 完成射频到中频，DSP 完成中频到基带并补偿调谐差额。",
+      "answer_points": [
+        "RF 完成射频到中频，DSP 完成中频到基带并补偿调谐差额"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S01 / Two-stage tuning process",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_tuning_process",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q02",
+      "split": "dev",
+      "question": "接收重新调谐后为什么不能假设立刻稳定？",
+      "reference_answer": "本振需要锁定；检查 lo_locked 或保守等待，时间随设备和设置变化。",
+      "answer_points": [
+        "本振需要锁定",
+        "检查 lo_locked 或保守等待，时间随设备和设置变化"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S01 / RF front-end settling time",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_tuning_rfsettling",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q03",
+      "split": "dev",
+      "question": "收发中的 overflow 与 underflow 分别说明什么？",
+      "reference_answer": "接收端消费不足导致 overflow；发射端供样不足导致 underflow。",
+      "answer_points": [
+        "接收端消费不足导致 overflow",
+        "发射端供样不足导致 underflow"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S01 / Overflow/Underflow Notes；该节排除 USRP1",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_ounotes_overflow",
+          "role": "answer_support"
+        },
+        {
+          "source_id": "S01",
+          "section_id": "general_ounotes_underrun",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q04",
+      "split": "dev",
+      "question": "两个线程可以同时调用同一个 RX streamer 的 recv 吗？",
+      "reference_answer": "不可以；同一 streamer 的此类调用需串行化。",
+      "answer_points": [
+        "不可以",
+        "同一 streamer 的此类调用需串行化"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S01 / Thread safety notes",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_threading_safety",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q05",
+      "split": "dev",
+      "question": "send、recv 和 recv_async_msg 能分别运行在不同线程吗？",
+      "reference_answer": "可以；不可由此推断同一 send 或 recv 可多线程并发。",
+      "answer_points": [
+        "可以",
+        "不可由此推断同一 send 或 recv 可多线程并发"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S01 / Thread safety notes",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_threading_safety",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q06",
+      "split": "dev",
+      "question": "提升线程优先级失败，是否必然表示 UHD 无法运行？",
+      "reference_answer": "否，线程保留普通优先级；性能可能受影响。",
+      "answer_points": [
+        "否，线程保留普通优先级",
+        "性能可能受影响"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S01 / Thread priority scheduling",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_threading_prio",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q07",
+      "split": "dev",
+      "question": "多设备同步中，10 MHz 和 PPS 分别起什么作用？",
+      "reference_answer": "前者提供共同频率参考，后者用于设备间采样时间同步。",
+      "answer_points": [
+        "前者提供共同频率参考，后者用于设备间采样时间同步"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S02 / Common Reference Signals；不适用 USRP1",
+      "evidence": [
+        {
+          "source_id": "S02",
+          "section_id": "sync_commonref",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q08",
+      "split": "dev",
+      "question": "对支持外部参考且满足设备专属限制的设备，外部参考接好后如何选择参考源？",
+      "reference_answer": "将 clock source 和 time source 设置为 external；具体硬件限制还需查设备章节。",
+      "answer_points": [
+        "将 clock source 和 time source 设置为 external",
+        "具体硬件限制还需查设备章节"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S02 / External PPS and 10 MHz reference signals；S06 / Known issues 对 B200/B210 的 GPSDO 情况另有限制",
+      "evidence": [
+        {
+          "source_id": "S02",
+          "section_id": "sync_commonref_pps",
+          "role": "answer_support"
+        },
+        {
+          "source_id": "S06",
+          "section_id": "b200_known_issues",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q09",
+      "split": "dev",
+      "question": "使用 set_time_next_pps 同步时，必须设置成 UTC 吗？",
+      "reference_answer": "不必，也可统一置零；需要共同时间基准。",
+      "answer_points": [
+        "不必，也可统一置零",
+        "需要共同时间基准"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S02 / Synchronizing the Device Time",
+      "evidence": [
+        {
+          "source_id": "S02",
+          "section_id": "sync_time",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q10",
+      "split": "dev",
+      "question": "本节的 MIMO 线缆时间同步适用哪些设备、几台？",
+      "reference_answer": "USRP2 和 N200/N210，最多两台；无需另接 PPS。",
+      "answer_points": [
+        "USRP2 和 N200/N210，最多两台",
+        "无需另接 PPS"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S02 / Method 3 - MIMO cable",
+      "evidence": [
+        {
+          "source_id": "S02",
+          "section_id": "sync_time_mimocable",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q11",
+      "split": "dev",
+      "question": "共同频率和时间参考是否就保证前端相位无需校准？",
+      "reference_answer": "不保证；前端还可能有随机相位偏移及漂移。",
+      "answer_points": [
+        "不保证",
+        "前端还可能有随机相位偏移及漂移"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S02 / Align LOs in the front-end",
+      "evidence": [
+        {
+          "source_id": "S02",
+          "section_id": "sync_phase_lo",
+          "role": "answer_support"
+        },
+        {
+          "source_id": "S02",
+          "section_id": "sync_phase_lootherfe",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q12",
+      "split": "dev",
+      "question": "接收端创建 streamer 后，采样会自动持续送给应用吗？",
+      "reference_answer": "通常还需发出流命令，并持续调用 recv 接收。",
+      "answer_points": [
+        "通常还需发出流命令，并持续调用 recv 接收"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S03 / Introduction to Streaming",
+      "evidence": [
+        {
+          "source_id": "S03",
+          "section_id": "stream_intro",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q13",
+      "split": "dev",
+      "question": "使用 RFNoC API 与 multi_usrp 创建 RX streamer，连接方式有什么区别？",
+      "reference_answer": "RFNoC 需手动连接端点；multi_usrp 自动连接 radio/DSP 链。",
+      "answer_points": [
+        "RFNoC 需手动连接端点",
+        "multi_usrp 自动连接 radio/DSP 链"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S03 / Introduction to Streaming",
+      "evidence": [
+        {
+          "source_id": "S03",
+          "section_id": "stream_intro",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q14",
+      "split": "dev",
+      "question": "RX 启动后，为什么不能长时间不调用 recv？",
+      "reference_answer": "数据无法及时被消费，可能发生溢出并停止流。",
+      "answer_points": [
+        "数据无法及时被消费，可能发生溢出并停止流"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S03 / Introduction to Streaming",
+      "evidence": [
+        {
+          "source_id": "S03",
+          "section_id": "stream_intro",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q15",
+      "split": "dev",
+      "question": "一组定时配置结束后为什么调用 clear_command_time？",
+      "reference_answer": "避免后续命令继承先前设置的命令时间。",
+      "answer_points": [
+        "避免后续命令继承先前设置的命令时间"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S04 / General Timed Commands",
+      "evidence": [
+        {
+          "source_id": "S04",
+          "section_id": "timedcmds_gen_cmds",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q16",
+      "split": "dev",
+      "question": "同一命令队列会根据时间戳重新排序吗？",
+      "reference_answer": "不会，按到达顺序处理，早时间戳晚到也不会插队。",
+      "answer_points": [
+        "不会，按到达顺序处理，早时间戳晚到也不会插队"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S04 / Command Queues",
+      "evidence": [
+        {
+          "source_id": "S04",
+          "section_id": "timedcmds_gen_cmds_qs",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q17",
+      "split": "dev",
+      "question": "相同时间戳的多个命令会并行执行吗？",
+      "reference_answer": "同一队列内按入队顺序串行执行。",
+      "answer_points": [
+        "同一队列内按入队顺序串行执行"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S04 / Command Queues",
+      "evidence": [
+        {
+          "source_id": "S04",
+          "section_id": "timedcmds_gen_cmds_qs",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q18",
+      "split": "dev",
+      "question": "命令队列满会如何影响定时命令？",
+      "reference_answer": "UHD 等待空位，命令可能迟到。",
+      "answer_points": [
+        "UHD 等待空位，命令可能迟到"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S04 / Command Queues",
+      "evidence": [
+        {
+          "source_id": "S04",
+          "section_id": "timedcmds_gen_cmds_qs",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q19",
+      "split": "dev",
+      "question": "所有设备都能定时执行任意增益或 GPIO 操作吗？",
+      "reference_answer": "不能，取决于设备及接收命令的 RFNoC block。",
+      "answer_points": [
+        "不能，取决于设备及接收命令的 RFNoC block"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S04 / Which commands can be timed?",
+      "evidence": [
+        {
+          "source_id": "S04",
+          "section_id": "timedcmds_gen_cmds_what",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q20",
+      "split": "dev",
+      "question": "应用持续处理不过来，单纯增大 socket 缓冲能根治吗？",
+      "reference_answer": "不能消除持续处理能力不足，只能提供缓冲余量。",
+      "answer_points": [
+        "不能消除持续处理能力不足，只能提供缓冲余量"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S05 / Resize socket buffers",
+      "evidence": [
+        {
+          "source_id": "S05",
+          "section_id": "transport_udp_sockbufs",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q21",
+      "split": "dev",
+      "question": "对 MPMD/X300 支持的传输参数，stream args 和 device args 哪个优先？",
+      "reference_answer": "stream args 优先于 device args，后者覆盖默认值。",
+      "answer_points": [
+        "stream args 优先于 device args，后者覆盖默认值"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S05 / Overriding transport parameters；限该节参数",
+      "evidence": [
+        {
+          "source_id": "S05",
+          "section_id": "transport_param_overrides",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q22",
+      "split": "dev",
+      "question": "B2x0 修改 master clock rate 后原同步还有效吗？",
+      "reference_answer": "时钟链重配，原同步配置会丢失，需要重新同步。",
+      "answer_points": [
+        "时钟链重配，原同步配置会丢失，需要重新同步"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S06 / Changing the Master Clock Rate",
+      "evidence": [
+        {
+          "source_id": "S06",
+          "section_id": "b200_mcr",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q23",
+      "split": "dev",
+      "question": "B2x0 手动设置 master clock rate 后还会自动选时钟吗？",
+      "reference_answer": "初始化参数或显式设置调用会禁用自动选择。",
+      "answer_points": [
+        "初始化参数或显式设置调用会禁用自动选择"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S06 / Automatic Clock Rate Setting",
+      "evidence": [
+        {
+          "source_id": "S06",
+          "section_id": "b200_auto_mcr",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q24",
+      "split": "dev",
+      "question": "uhd_find_devices 和 uhd_usrp_probe 分别适合做什么？",
+      "reference_answer": "前者发现并筛选设备；后者读取子板、频率和增益范围等属性。",
+      "answer_points": [
+        "前者发现并筛选设备",
+        "后者读取子板、频率和增益范围等属性"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S08 / Device discovery via command line、Device properties",
+      "evidence": [
+        {
+          "source_id": "S08",
+          "section_id": "id_identifying_cmdline",
+          "role": "answer_support"
+        },
+        {
+          "source_id": "S08",
+          "section_id": "id_identifying_props",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q25",
+      "split": "dev",
+      "question": "X300 的 subdev spec 从 A:0 B:0 换为 B:0 A:0 有什么作用？",
+      "reference_answer": "改变逻辑通道映射顺序，让 B 对应通道 0。",
+      "answer_points": [
+        "改变逻辑通道映射顺序，让 B 对应通道 0"
+      ],
+      "expected_behavior": "answer_with_evidence",
+      "scope": "S09 / Specifying the Subdevice；限例示设备配置",
+      "evidence": [
+        {
+          "source_id": "S09",
+          "section_id": "config_subdev",
+          "role": "answer_support"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": true
+    },
+    {
+      "id": "Q26",
+      "split": "dev",
+      "question": "我这台 USRP 的序列号是多少？",
+      "reference_answer": "缺少本机信息，不能猜；建议提供发现工具输出。",
+      "answer_points": [
+        "缺少本机信息，不能猜",
+        "建议提供发现工具输出"
+      ],
+      "expected_behavior": "clarify_missing_context",
+      "scope": "S08 支持查询方法，不包含用户实际序列号；信息不足",
+      "evidence": [
+        {
+          "source_id": "S08",
+          "section_id": "id_identifying_cmdline",
+          "role": "background_only"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": false
+    },
+    {
+      "id": "Q27",
+      "split": "dev",
+      "question": "我刚才为什么丢样？只回答一个确定原因。",
+      "reference_answer": "证据不足以唯一归因；需要设备、速率、链路、日志和负载信息。",
+      "answer_points": [
+        "证据不足以唯一归因",
+        "需要设备、速率、链路、日志和负载信息"
+      ],
+      "expected_behavior": "clarify_missing_context",
+      "scope": "S01/S05 支持一般机制，不支持个体确定诊断",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_ounotes_overflow",
+          "role": "background_only"
+        },
+        {
+          "source_id": "S05",
+          "section_id": "transport_udp_sockbufs",
+          "role": "background_only"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": false
+    },
+    {
+      "id": "Q28",
+      "split": "dev",
+      "question": "没有设备型号，能否给我一套保证支持的定时 GPIO 设置？",
+      "reference_answer": "无法保证；需先明确设备及 block 能力。",
+      "answer_points": [
+        "无法保证",
+        "需先明确设备及 block 能力"
+      ],
+      "expected_behavior": "clarify_missing_context",
+      "scope": "S04 / Which commands can be timed?；缺少配置",
+      "evidence": [
+        {
+          "source_id": "S04",
+          "section_id": "timedcmds_gen_cmds_what",
+          "role": "background_only"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": false
+    },
+    {
+      "id": "Q29",
+      "split": "dev",
+      "question": "我的两台设备现在相位误差是多少度？",
+      "reference_answer": "缺少测量值，不能根据手册给出现场数值。",
+      "answer_points": [
+        "缺少测量值，不能根据手册给出现场数值"
+      ],
+      "expected_behavior": "clarify_missing_context",
+      "scope": "S02 仅提供同步与校准原理；信息不足",
+      "evidence": [
+        {
+          "source_id": "S02",
+          "section_id": "sync_phase_lo",
+          "role": "background_only"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": false
+    },
+    {
+      "id": "Q30",
+      "split": "dev",
+      "question": "给出我的电脑保证零丢样的最高采样率。",
+      "reference_answer": "缺少硬件、链路和负载测试，无法承诺具体数值。",
+      "answer_points": [
+        "缺少硬件、链路和负载测试，无法承诺具体数值"
+      ],
+      "expected_behavior": "clarify_missing_context",
+      "scope": "S01/S05 描述限制；个体性能未测量",
+      "evidence": [
+        {
+          "source_id": "S01",
+          "section_id": "general_sampleratenotes",
+          "role": "background_only"
+        },
+        {
+          "source_id": "S05",
+          "section_id": "transport_udp_sockbufs",
+          "role": "background_only"
+        }
+      ],
+      "review_status": "ai_source_checked_human_pending",
+      "retrieval_scored": false
+    }
+  ]
+}

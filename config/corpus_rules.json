@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "chunking": {
+    "rule_version": "doxygen-v1",
+    "max_words": 180,
+    "max_chars": 1000,
+    "overlap_words": 25
+  },
+  "device_tags": {
+    "usrp_b200.dox": ["B200", "B200mini", "B205mini", "B210"],
+    "usrp_x3x0.dox": ["X300", "X310", "X3x0"]
+  },
+  "inheritance_rules": [
+    {
+      "source_path": "snapshot/source/general.dox",
+      "section_prefix": "general_ounotes_",
+      "text": "The overflow/underflow notes do not apply to USRP1.",
+      "origin": "snapshot/source/general.dox:157-159"
+    },
+    {
+      "source_path": "snapshot/source/sync.dox",
+      "section_prefix": "sync_",
+      "text": "The synchronization notes do not apply to USRP1.",
+      "origin": "snapshot/source/sync.dox:9-11"
+    }
+  ],
+  "supplement_relations": [
+    {
+      "id": "b2x0-sync-device-conditions",
+      "query_devices": ["B200", "B210", "B2x0"],
+      "when_section_prefixes": ["sync_"],
+      "target_sections": ["S06/b200_known_issues"]
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "conflict-stdout",
+      "sections": ["general_ounotes_overflow", "general_misc_prints"],
+      "query_triggers": ["stdout", "标准输出", "overflow 输出", "溢出输出"],
+      "description": "The same manual snapshot gives inconsistent stdout behavior."
+    },
+    {
+      "id": "conflict-b2x0-channel-wording",
+      "sections": ["config_subdev_slotnames"],
+      "query_triggers": ["双通道", "两个射频", "A:A", "A:B", "subdev"],
+      "description": "A B210 dual-radio paragraph contains B200 wording."
+    },
+    {
+      "id": "conflict-b2x0-frequency-lower-bound",
+      "sections": ["b200_features", "b200_fe_tuning"],
+      "query_triggers": ["频率下限", "调谐范围", "50 MHz", "70 MHz", "frequency range"],
+      "description": "Two B2x0 sections differ on the lower frequency bound."
+    }
+  ]
+}
