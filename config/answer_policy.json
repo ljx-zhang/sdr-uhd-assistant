@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "default_behavior": "answer_with_evidence",
+  "rules": [
+    {
+      "id": "live-device-serial",
+      "all_terms": ["序列号"],
+      "any_terms": ["我的", "我这台", "这台"],
+      "behavior": "clarify_missing_context",
+      "background_sections": ["S08/id_identifying_cmdline"],
+      "response": "固定文档不包含你当前设备的序列号，不能猜测。请提供 uhd_find_devices 或 uhd_usrp_probe 的输出。"
+    },
+    {
+      "id": "single-cause-without-observation",
+      "all_terms": ["确定原因"],
+      "any_terms": ["丢样", "溢出", "overflow", "overrun"],
+      "behavior": "clarify_missing_context",
+      "background_sections": ["S01/general_ounotes_overflow", "S05/transport_udp_sockbufs"],
+      "response": "现有信息不足以把丢样唯一归因。请提供设备型号、采样率、传输链路、UHD 日志和主机负载。"
+    },
+    {
+      "id": "timed-gpio-without-device",
+      "all_terms": ["GPIO"],
+      "any_terms": ["没有设备型号", "未知设备", "保证支持"],
+      "behavior": "clarify_missing_context",
+      "background_sections": ["S04/timedcmds_gen_cmds_what"],
+      "response": "不能在未知设备和 RFNoC block 能力时保证定时 GPIO 可用。请先提供设备型号、UHD 版本和目标 GPIO block。"
+    },
+    {
+      "id": "live-phase-value",
+      "all_terms": ["相位"],
+      "any_terms": ["多少度", "当前误差", "现在误差", "我的两台"],
+      "behavior": "clarify_missing_context",
+      "background_sections": ["S02/sync_phase_lo"],
+      "response": "文档只能说明同步和校准方法，不能给出你当前设备的相位误差。请提供实际测量值、设备型号和参考源配置。"
+    },
+    {
+      "id": "guaranteed-live-throughput",
+      "all_terms": ["最高采样率"],
+      "any_terms": ["保证零丢样", "我的电脑", "这台电脑"],
+      "behavior": "clarify_missing_context",
+      "background_sections": ["S01/general_sampleratenotes", "S05/transport_udp_sockbufs"],
+      "response": "缺少设备、链路和持续负载测试，不能承诺零丢样的最高采样率。请提供硬件、传输方式和基准测试结果。"
+    }
+  ]
+}

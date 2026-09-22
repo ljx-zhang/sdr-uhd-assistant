@@ -16,3 +16,11 @@ The MIT license at the repository root applies to the original project code and 
 ## Optional embedding model
 
 The project can download `intfloat/multilingual-e5-small` at the pinned revision recorded in `config/models.json`. Model weights are not committed to this repository. The model card declares the model license as MIT.
+
+## Optional generation model
+
+The recommended local generator is `Qwen/Qwen3-4B-GGUF`, using the pinned revision and Q4_K_M filename recorded in `config/generation.json`. Model weights are not committed to this repository. The model repository declares the model license as Apache-2.0.
+
+## Optional inference runtime
+
+The Windows Vulkan binary distribution of `llama.cpp` is downloaded from its pinned GitHub release and verified against the SHA256 recorded in `config/generation.json`. Runtime binaries are not committed to this repository. `llama.cpp` is distributed under the MIT License; the downloaded archive also contains notices for its bundled runtime dependencies.

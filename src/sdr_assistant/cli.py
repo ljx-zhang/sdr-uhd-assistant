@@ -8,10 +8,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .answer_evaluation import evaluate_answers
+from .answering import AnswerPipeline
 from .bm25 import BM25Retriever
 from .corpus import build_corpus, load_json, read_chunks, verify_snapshot, write_chunks
 from .evaluation import evaluate_retrieval, write_evaluation
+from .generation import EvidencePreviewGenerator, OpenAICompatibleGenerator
 from .models import SearchHit
+from .policy import AnswerPolicy
+from .policy_evaluation import evaluate_policy
 from .query import TerminologyExpander
 from .retrieval import reciprocal_rank_fusion, supplement_related
 
@@ -22,6 +27,8 @@ DEFAULT_MANIFEST = DEFAULT_DATA_ROOT / "snapshot-manifest.json"
 DEFAULT_RULES = PROJECT_ROOT / "config" / "corpus_rules.json"
 DEFAULT_TERMINOLOGY = PROJECT_ROOT / "config" / "terminology.json"
 DEFAULT_CHUNKS = PROJECT_ROOT / "artifacts" / "chunks.jsonl"
+DEFAULT_ANSWER_POLICY = PROJECT_ROOT / "config" / "answer_policy.json"
+DEFAULT_GENERATION = PROJECT_ROOT / "config" / "generation.json"
 DEFAULT_MODEL = "intfloat/multilingual-e5-small"
 DEFAULT_MODEL_REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
 
@@ -164,6 +171,85 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_evaluate_policy(args: argparse.Namespace) -> int:
+    policy = AnswerPolicy.from_file(args.policy)
+    result = evaluate_policy(args.questions, policy)
+    write_evaluation(args.output, result)
+    print(json.dumps(result["metrics"], ensure_ascii=False, indent=2))
+    print(f"Detailed policy results -> {args.output}")
+    return 0
+
+
+def _make_generator(args: argparse.Namespace, config: dict[str, Any]):
+    if args.generator == "evidence":
+        return EvidencePreviewGenerator()
+    local = config["openai_compatible"]
+    return OpenAICompatibleGenerator(
+        endpoint=args.endpoint or str(local["endpoint"]),
+        model=args.generation_model or str(local["model"]),
+        temperature=float(local["temperature"]),
+        max_tokens=int(local["max_tokens"]),
+        timeout_seconds=int(local["timeout_seconds"]),
+    )
+
+
+def _make_answer_pipeline(args: argparse.Namespace) -> AnswerPipeline:
+    generation_config = load_json(args.generation_config)
+    context = generation_config["context"]
+    return AnswerPipeline(
+        policy=AnswerPolicy.from_file(args.policy),
+        generator=_make_generator(args, generation_config),
+        max_chunks=int(context["max_chunks"]),
+        max_characters=int(context["max_characters"]),
+        max_chunks_per_section=int(context["max_chunks_per_section"]),
+        max_primary_sections=int(context["max_primary_sections"]),
+    )
+
+
+def _cmd_ask(args: argparse.Namespace) -> int:
+    search, _ = _make_search(args, result_k=args.top_k)
+    hits = search(args.query, args.top_k)
+    pipeline = _make_answer_pipeline(args)
+    result = pipeline.answer(args.query, hits)
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.valid else 1
+
+    print(result.answer)
+    print("\nEvidence:")
+    for item in result.evidence:
+        chunk = item.hit.chunk
+        print(
+            f"- [{item.evidence_id}] {chunk.source_id}/{chunk.section_id} "
+            f"{chunk.source_path}:{chunk.start_line}-{chunk.end_line}"
+        )
+    if result.citation_errors:
+        print("\nCitation validation failed:", file=sys.stderr)
+        for error in result.citation_errors:
+            print(f"- {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_evaluate_answers(args: argparse.Namespace) -> int:
+    search, _ = _make_search(args, result_k=args.top_k)
+    result = evaluate_answers(
+        args.questions,
+        search,
+        _make_answer_pipeline(args),
+        top_k=args.top_k,
+    )
+    result["configuration"] = {
+        "retrieval_mode": args.mode,
+        "generator": args.generator,
+        "supplement": args.supplement,
+    }
+    write_evaluation(args.output, result)
+    print(json.dumps(result["metrics"], ensure_ascii=False, indent=2))
+    print(f"Detailed answer results -> {args.output}")
+    return 0
+
+
 def _add_retrieval_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--chunks", type=_path, default=DEFAULT_CHUNKS)
     parser.add_argument("--terminology", type=_path, default=DEFAULT_TERMINOLOGY)
@@ -216,6 +302,58 @@ def build_parser() -> argparse.ArgumentParser:
         default=PROJECT_ROOT / "artifacts" / "evaluation-bm25-expanded.json",
     )
     evaluation_parser.set_defaults(function=_cmd_evaluate)
+
+    policy_parser = subparsers.add_parser(
+        "evaluate-policy", help="evaluate missing-context behavior on the dev questions"
+    )
+    policy_parser.add_argument("--questions", type=_path, default=DEFAULT_QUESTIONS)
+    policy_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    policy_parser.add_argument(
+        "--output",
+        type=_path,
+        default=PROJECT_ROOT / "artifacts" / "evaluation-policy.json",
+    )
+    policy_parser.set_defaults(function=_cmd_evaluate_policy)
+
+    ask_parser = subparsers.add_parser("ask", help="answer with bounded, cited evidence")
+    _add_retrieval_options(ask_parser)
+    ask_parser.add_argument("query")
+    ask_parser.add_argument("--top-k", type=int, default=20)
+    ask_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    ask_parser.add_argument("--generation-config", type=_path, default=DEFAULT_GENERATION)
+    ask_parser.add_argument(
+        "--generator", choices=["evidence", "openai-compatible"], default="evidence"
+    )
+    ask_parser.add_argument("--endpoint", default=None)
+    ask_parser.add_argument("--generation-model", default=None)
+    ask_parser.add_argument("--json", action="store_true")
+    # The tuned lexical route currently has the best dev evidence coverage.
+    # Hybrid remains available explicitly until a held-out reranking test exists.
+    ask_parser.set_defaults(function=_cmd_ask, mode="bm25-expanded", supplement=True)
+
+    answer_eval_parser = subparsers.add_parser(
+        "evaluate-answers", help="evaluate answer behavior, evidence, and citations"
+    )
+    _add_retrieval_options(answer_eval_parser)
+    answer_eval_parser.add_argument("--questions", type=_path, default=DEFAULT_QUESTIONS)
+    answer_eval_parser.add_argument("--top-k", type=int, default=20)
+    answer_eval_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    answer_eval_parser.add_argument(
+        "--generation-config", type=_path, default=DEFAULT_GENERATION
+    )
+    answer_eval_parser.add_argument(
+        "--generator", choices=["evidence", "openai-compatible"], default="evidence"
+    )
+    answer_eval_parser.add_argument("--endpoint", default=None)
+    answer_eval_parser.add_argument("--generation-model", default=None)
+    answer_eval_parser.add_argument(
+        "--output",
+        type=_path,
+        default=PROJECT_ROOT / "artifacts" / "evaluation-answers.json",
+    )
+    answer_eval_parser.set_defaults(
+        function=_cmd_evaluate_answers, mode="bm25-expanded", supplement=True
+    )
     return parser
 
 

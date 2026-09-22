@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdr-uhd-assistant"
-version = "0.1.0"
-description = "Evidence-grounded Chinese technical retrieval for pinned UHD documentation"
+version = "0.2.0"
+description = "Evidence-grounded local Chinese QA over pinned UHD documentation"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "ZhangKN" }]
-keywords = ["SDR", "UHD", "RAG", "information-retrieval", "BM25"]
+keywords = ["SDR", "UHD", "RAG", "LLM", "information-retrieval", "BM25"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python :: 3",

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "openai_compatible": {
+    "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+    "model": "local-model",
+    "temperature": 0.0,
+    "max_tokens": 384,
+    "timeout_seconds": 120
+  },
+  "recommended_local_model": {
+    "repository": "Qwen/Qwen3-4B-GGUF",
+    "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+    "filename": "Qwen3-4B-Q4_K_M.gguf",
+    "license": "Apache-2.0",
+    "reasoning_mode": "disabled"
+  },
+  "llama_cpp_runtime": {
+    "release": "b11095",
+    "asset": "llama-b11095-bin-win-vulkan-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11095/llama-b11095-bin-win-vulkan-x64.zip",
+    "sha256": "45c586f50af57b7e144aa76c6fc38c544a717c4f4b7b659c489b980f3993412c"
+  },
+  "context": {
+    "max_chunks": 7,
+    "max_characters": 9000,
+    "max_primary_sections": 5,
+    "max_chunks_per_section": 3
+  }
+}

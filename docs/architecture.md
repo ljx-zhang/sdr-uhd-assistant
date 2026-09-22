@@ -5,46 +5,45 @@
 ```text
 pinned Doxygen source
         |
-        v
 hash verification -> hierarchy parser -> provenance-preserving chunks
                                              |
-                         +-------------------+-------------------+
-                         |                                       |
-                  BM25 / expanded BM25                    dense embedding
-                         |                                       |
-                         +---------------- RRF ------------------+
+                         BM25 / term BM25 / dense / RRF
                                              |
-                                  condition/conflict supplement
+                               relation + conflict supplement
                                              |
-                                      top evidence chunks
+                          diverse primary sections (up to 5)
+                                             |
+                           adjacent-chunk completion (up to 7)
+                                             |
+                live-state policy gate -> local generator -> citation validator
+                                             |
+                           answer + evidence + evaluation record
 ```
-
-The current release stops at evidence retrieval. Answer generation is intentionally a downstream component so retrieval quality and citation provenance can be measured independently.
 
 ## Chunk contract
 
-Every generated chunk stores:
+Every generated chunk stores a deterministic ID, pinned source and commit, SHA256, Doxygen section and heading path, original line span, device tags, registered conflicts, inherited parent conditions, cleaned text and retrieval text. The original source stays in the repository, so a claim never depends solely on transformed text.
 
-- deterministic `chunk_id` derived from commit, source path, section, ordinal, and rule version;
-- source ID, title, URL, relative path, SHA256 and pinned commit;
-- Doxygen section ID and complete heading path;
-- original line span;
-- device tags and registered conflict IDs;
-- inherited parent conditions and their separate source locations;
-- cleaned evidence text and the title/context-enriched retrieval text.
+## Retrieval and context contract
 
-The text cleaner removes presentation-only Doxygen markup but retains code, API identifiers and lists. The original source remains in the repository, so a displayed claim never depends solely on cleaned text.
+BM25 is implemented locally. Chinese terminology expansion is deterministic and versioned. Dense retrieval is optional, uses a pinned ONNX E5 export, applies attention-mask mean pooling and normalized exact similarity, and rejects silent truncation. Hybrid mode uses RRF because lexical and vector scores are not directly comparable.
 
-## Retrieval contract
+Answer context uses two budgets. It first reserves slots for different primary sections, then fills remaining slots with following chunks from those sections. This fixes procedures split across chunk boundaries without allowing one long section to displace all other evidence. Registered device/conflict supplements retain a separate retriever label.
 
-BM25 is implemented locally to keep the lexical baseline dependency-free and auditable. Chinese terminology expansion is deterministic and versioned in `config/terminology.json`. It is an experiment condition, not hidden preprocessing.
+## Answer contract
 
-Dense retrieval is optional. It uses the model repository's ONNX export on CPU, requires an explicit model revision, uses attention-mask mean pooling and normalized exact matrix similarity for this small corpus, and records corpus/model fingerprints beside the cached matrix. E5-family models receive their required `query:` and `passage:` prefixes. Inputs over 512 tokens fail visibly instead of being silently truncated.
+Before generation, ordered policy rules identify questions whose answer depends on missing live state. These return a bounded clarification plus optional documentation background and bypass the LLM.
 
-Hybrid mode fuses rankings rather than incomparable raw scores. The initial RRF constant is 60. Registered conflict/device supplementation is performed after retrieval and receives its own label.
+For answerable questions, evidence is rendered with local IDs (`E1`, `E2`, ...), source path, line span, inherited conditions and conflict labels. The system prompt treats document text as untrusted data, forbids external-memory claims and requires inline evidence IDs. The local generator is accessed through a small OpenAI-compatible HTTP adapter. Empty evidence bypasses generation, and known conflict peers switch the recorded behavior to `report_conflict`.
+
+The citation validator rejects unknown evidence IDs and cited answers with no citations. It deliberately does not claim textual entailment: a syntactically valid citation can still be attached to an unsupported sentence.
 
 ## Evaluation contract
 
-Only the 25 questions marked `retrieval_scored` contribute to retrieval metrics. The five missing-context questions are reserved for the later answer-behavior evaluation because background documentation cannot prove a user's live device state.
+Retrieval metrics use only the 25 questions marked `retrieval_scored`. Five missing-context questions evaluate behavior separately. `evaluate-answers` records expected behavior match, expected-section coverage, citation integrity, answer text, selected evidence and latency.
 
-The current dataset is explicitly a development set. Terminology rules were refined against it, so the generated score is diagnostic, not a held-out result. A future test set must be authored and reviewed independently, with semantic families separated from development questions.
+The result always contains `semantic_correctness_reviewed: false`. The current dataset is visible during development, so both perfect evidence coverage and policy behavior are diagnostic rather than held-out performance. Manual answer audits are reported separately and include failures.
+
+## Runtime and trust boundary
+
+The recommended server binds only to `127.0.0.1`, disables its Web UI and tool use, and runs offline after the pinned artifacts are downloaded. Model and runtime binaries live under ignored `artifacts/`. The runtime archive is hash-verified and checked for path traversal before extraction.
