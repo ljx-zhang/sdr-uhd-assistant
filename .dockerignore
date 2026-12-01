@@ -1,0 +1,15 @@
+.git
+.github
+.pytest_cache
+.ruff_cache
+.venv
+__pycache__
+*.pyc
+artifacts/downloads
+artifacts/logs
+artifacts/mentoring
+artifacts/models
+artifacts/runtime
+artifacts/vectors
+artifacts/evaluation-*.json
+docs/interview-training.zh-CN.md

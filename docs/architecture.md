@@ -47,3 +47,13 @@ The result always contains `semantic_correctness_reviewed: false`. The current d
 ## Runtime and trust boundary
 
 The recommended server binds only to `127.0.0.1`, disables its Web UI and tool use, and runs offline after the pinned artifacts are downloaded. Model and runtime binaries live under ignored `artifacts/`. The runtime archive is hash-verified and checked for path traversal before extraction.
+
+## HTTP/SSE serving and degradation contract
+
+`sdr-assistant serve` wraps the same `AnswerPipeline` in a FastAPI gateway (`src/sdr_assistant/api.py`) without altering retrieval or citation contracts:
+
+- `GET /health` reports snapshot integrity (`verify_snapshot`), loaded chunk count, available retrieval modes, and upstream `/v1/models` reachability. Snapshot drift or an empty index returns HTTP `503`; an unreachable LLM upstream with fallback enabled returns HTTP `200` with `status: "degraded"`.
+- `POST /v1/ask` returns `request_id`, `behavior`, `evidence`, `citation_errors`, `degraded`, and per-stage `timings_ms` (`retrieval_ms`, `generation_ms`, `total_ms`).
+- `POST /v1/ask/stream` streams Server-Sent Events (`meta` -> `delta` -> `done`) and records `ttft_ms` in the terminal `done` event.
+- When `enable_fallback` is active (default), upstream connection errors, timeouts, or malformed OpenAI payloads degrade deterministically to `EvidencePreviewGenerator` with `degraded: true` and `degradation_reason` preserved.
+- Switching between local `llama-server` (RTX 5060) and remote `vLLM` (A100) only changes `LLM_BASE_URL` / `LLM_MODEL` environment variables.

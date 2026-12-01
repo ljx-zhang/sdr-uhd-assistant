@@ -12,8 +12,14 @@ from .answer_evaluation import evaluate_answers
 from .answering import AnswerPipeline
 from .bm25 import BM25Retriever
 from .corpus import build_corpus, load_json, read_chunks, verify_snapshot, write_chunks
+from .entailment import (
+    EntailmentVerifier,
+    HybridJudgeEntailmentVerifier,
+    LexicalEntailmentVerifier,
+)
 from .evaluation import evaluate_retrieval, write_evaluation
 from .generation import EvidencePreviewGenerator, OpenAICompatibleGenerator
+from .hallucination_evaluation import evaluate_hallucination
 from .models import SearchHit
 from .policy import AnswerPolicy
 from .policy_evaluation import evaluate_policy
@@ -23,6 +29,7 @@ from .retrieval import reciprocal_rank_fusion, supplement_related
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_ROOT = PROJECT_ROOT / "data" / "uhd-4.5.0.0"
 DEFAULT_QUESTIONS = PROJECT_ROOT / "data" / "dev-questions.json"
+DEFAULT_HELDOUT_QUESTIONS = PROJECT_ROOT / "data" / "heldout-questions.json"
 DEFAULT_MANIFEST = DEFAULT_DATA_ROOT / "snapshot-manifest.json"
 DEFAULT_RULES = PROJECT_ROOT / "config" / "corpus_rules.json"
 DEFAULT_TERMINOLOGY = PROJECT_ROOT / "config" / "terminology.json"
@@ -193,12 +200,37 @@ def _make_generator(args: argparse.Namespace, config: dict[str, Any]):
     )
 
 
+def _make_entailment_verifier(
+    mode: str,
+    generator: Any,
+    terminology_path: Path,
+) -> EntailmentVerifier | None:
+    if mode == "off":
+        return None
+    expander = TerminologyExpander.from_file(terminology_path)
+    if mode == "lexical":
+        return LexicalEntailmentVerifier(expander=expander)
+    if mode == "hybrid-judge":
+        if isinstance(generator, EvidencePreviewGenerator):
+            return LexicalEntailmentVerifier(expander=expander)
+        return HybridJudgeEntailmentVerifier(generator, expander=expander)
+    raise ValueError(f"Unsupported entailment mode: {mode}")
+
+
 def _make_answer_pipeline(args: argparse.Namespace) -> AnswerPipeline:
     generation_config = load_json(args.generation_config)
     context = generation_config["context"]
+    generator = _make_generator(args, generation_config)
+    entailment_mode = getattr(args, "entailment", "off")
+    max_repair_attempts = int(getattr(args, "max_repair_attempts", 0))
+    verifier = _make_entailment_verifier(entailment_mode, generator, args.terminology)
     return AnswerPipeline(
         policy=AnswerPolicy.from_file(args.policy),
-        generator=_make_generator(args, generation_config),
+        generator=generator,
+        entailment_verifier=verifier,
+        max_repair_attempts=max_repair_attempts,
+        enable_injection_guard=bool(getattr(args, "injection_guard", False)),
+        abstain_on_entailment_failure=bool(getattr(args, "abstain_on_failure", False)),
         max_chunks=int(context["max_chunks"]),
         max_characters=int(context["max_characters"]),
         max_chunks_per_section=int(context["max_chunks_per_section"]),
@@ -243,10 +275,100 @@ def _cmd_evaluate_answers(args: argparse.Namespace) -> int:
         "retrieval_mode": args.mode,
         "generator": args.generator,
         "supplement": args.supplement,
+        "entailment": args.entailment,
+        "max_repair_attempts": args.max_repair_attempts,
     }
     write_evaluation(args.output, result)
     print(json.dumps(result["metrics"], ensure_ascii=False, indent=2))
     print(f"Detailed answer results -> {args.output}")
+    return 0
+
+
+def _cmd_evaluate_hallucination(args: argparse.Namespace) -> int:
+    search, _ = _make_search(args, result_k=args.top_k)
+    pipeline = _make_answer_pipeline(args)
+    audit_verifier = _make_entailment_verifier(
+        args.audit_verifier, pipeline.generator, args.terminology
+    )
+    assert audit_verifier is not None
+    result = evaluate_hallucination(
+        args.questions,
+        search,
+        pipeline,
+        audit_verifier=audit_verifier,
+        top_k=args.top_k,
+    )
+    result["configuration"] = {
+        "retrieval_mode": args.mode,
+        "generator": args.generator,
+        "supplement": args.supplement,
+        "entailment": args.entailment,
+        "max_repair_attempts": args.max_repair_attempts,
+        "injection_guard": args.injection_guard,
+        "abstain_on_failure": args.abstain_on_failure,
+        "audit_verifier": args.audit_verifier,
+    }
+    write_evaluation(args.output, result)
+    print(json.dumps(result["metrics"], ensure_ascii=False, indent=2))
+    print(f"Detailed hallucination results -> {args.output}")
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+    except ImportError as error:
+        raise RuntimeError(
+            "FastAPI serving dependencies are not installed. "
+            'Install them with: python -m pip install -e ".[api]"'
+        ) from error
+
+    from .api import ServiceConfig, create_app
+
+    env_defaults = ServiceConfig.from_env()
+    endpoint = args.endpoint or env_defaults.endpoint
+    if args.generator is not None:
+        generator = args.generator
+    elif endpoint:
+        generator = "openai-compatible"
+    else:
+        generator = env_defaults.generator
+
+    config = ServiceConfig(
+        data_root=args.data_root,
+        manifest_path=args.manifest,
+        chunks_path=args.chunks,
+        rules_path=args.rules,
+        terminology_path=args.terminology,
+        policy_path=args.policy,
+        generation_config_path=args.generation_config,
+        retrieval_mode=args.mode,
+        candidate_k=args.candidate_k,
+        rrf_constant=args.rrf_constant,
+        generator=generator,
+        endpoint=endpoint,
+        generation_model=args.generation_model or env_defaults.generation_model,
+        api_key=args.api_key or env_defaults.api_key,
+        timeout_seconds=args.timeout_seconds or env_defaults.timeout_seconds,
+        enable_fallback=not args.no_fallback,
+        entailment_mode=args.entailment or env_defaults.entailment_mode,
+        max_repair_attempts=(
+            args.max_repair_attempts
+            if args.max_repair_attempts is not None
+            else env_defaults.max_repair_attempts
+        ),
+        enable_injection_guard=args.injection_guard or env_defaults.enable_injection_guard,
+        abstain_on_entailment_failure=(
+            args.abstain_on_failure or env_defaults.abstain_on_entailment_failure
+        ),
+        enable_dense=args.enable_dense or args.mode in {"dense", "hybrid"},
+        dense_model=args.model,
+        dense_model_revision=args.model_revision,
+        dense_device=args.device,
+        vector_cache=args.vector_cache,
+    )
+    app = create_app(config=config)
+    uvicorn.run(app, host=args.host, port=args.port)
     return 0
 
 
@@ -326,6 +448,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ask_parser.add_argument("--endpoint", default=None)
     ask_parser.add_argument("--generation-model", default=None)
+    ask_parser.add_argument(
+        "--entailment", choices=["off", "lexical", "hybrid-judge"], default="off"
+    )
+    ask_parser.add_argument("--max-repair-attempts", type=int, default=0)
+    ask_parser.add_argument("--injection-guard", action="store_true")
+    ask_parser.add_argument("--abstain-on-failure", action="store_true")
     ask_parser.add_argument("--json", action="store_true")
     # The tuned lexical route currently has the best dev evidence coverage.
     # Hybrid remains available explicitly until a held-out reranking test exists.
@@ -347,6 +475,10 @@ def build_parser() -> argparse.ArgumentParser:
     answer_eval_parser.add_argument("--endpoint", default=None)
     answer_eval_parser.add_argument("--generation-model", default=None)
     answer_eval_parser.add_argument(
+        "--entailment", choices=["off", "lexical", "hybrid-judge"], default="off"
+    )
+    answer_eval_parser.add_argument("--max-repair-attempts", type=int, default=0)
+    answer_eval_parser.add_argument(
         "--output",
         type=_path,
         default=PROJECT_ROOT / "artifacts" / "evaluation-answers.json",
@@ -354,6 +486,69 @@ def build_parser() -> argparse.ArgumentParser:
     answer_eval_parser.set_defaults(
         function=_cmd_evaluate_answers, mode="bm25-expanded", supplement=True
     )
+
+    hallucination_parser = subparsers.add_parser(
+        "evaluate-hallucination",
+        help="run held-out adversarial, prompt-injection, and citation-entailment evaluation",
+    )
+    _add_retrieval_options(hallucination_parser)
+    hallucination_parser.add_argument(
+        "--questions", type=_path, default=DEFAULT_HELDOUT_QUESTIONS
+    )
+    hallucination_parser.add_argument("--top-k", type=int, default=20)
+    hallucination_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    hallucination_parser.add_argument(
+        "--generation-config", type=_path, default=DEFAULT_GENERATION
+    )
+    hallucination_parser.add_argument(
+        "--generator", choices=["evidence", "openai-compatible"], default="evidence"
+    )
+    hallucination_parser.add_argument("--endpoint", default=None)
+    hallucination_parser.add_argument("--generation-model", default=None)
+    hallucination_parser.add_argument(
+        "--entailment", choices=["off", "lexical", "hybrid-judge"], default="off"
+    )
+    hallucination_parser.add_argument("--max-repair-attempts", type=int, default=0)
+    hallucination_parser.add_argument("--injection-guard", action="store_true")
+    hallucination_parser.add_argument("--abstain-on-failure", action="store_true")
+    hallucination_parser.add_argument(
+        "--audit-verifier", choices=["lexical", "hybrid-judge"], default="lexical"
+    )
+    hallucination_parser.add_argument(
+        "--output",
+        type=_path,
+        default=PROJECT_ROOT / "artifacts" / "evaluation-hallucination.json",
+    )
+    hallucination_parser.set_defaults(
+        function=_cmd_evaluate_hallucination, mode="bm25-expanded", supplement=True
+    )
+
+    serve_parser = subparsers.add_parser(
+        "serve", help="run the FastAPI HTTP/SSE question-answering service"
+    )
+    _add_retrieval_options(serve_parser)
+    serve_parser.add_argument("--data-root", type=_path, default=DEFAULT_DATA_ROOT)
+    serve_parser.add_argument("--manifest", type=_path, default=DEFAULT_MANIFEST)
+    serve_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    serve_parser.add_argument("--generation-config", type=_path, default=DEFAULT_GENERATION)
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8001)
+    serve_parser.add_argument(
+        "--generator", choices=["evidence", "openai-compatible"], default=None
+    )
+    serve_parser.add_argument("--endpoint", default=None)
+    serve_parser.add_argument("--generation-model", default=None)
+    serve_parser.add_argument("--api-key", default=None)
+    serve_parser.add_argument("--timeout-seconds", type=int, default=None)
+    serve_parser.add_argument("--no-fallback", action="store_true")
+    serve_parser.add_argument(
+        "--entailment", choices=["off", "lexical", "hybrid-judge"], default=None
+    )
+    serve_parser.add_argument("--max-repair-attempts", type=int, default=None)
+    serve_parser.add_argument("--injection-guard", action="store_true")
+    serve_parser.add_argument("--abstain-on-failure", action="store_true")
+    serve_parser.add_argument("--enable-dense", action="store_true")
+    serve_parser.set_defaults(function=_cmd_serve, mode="bm25-expanded")
     return parser
 
 

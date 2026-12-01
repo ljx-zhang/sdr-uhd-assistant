@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdr-uhd-assistant"
-version = "0.2.0"
+version = "0.3.0"
 description = "Evidence-grounded local Chinese QA over pinned UHD documentation"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,6 +25,14 @@ vector = [
   "huggingface-hub>=0.23,<2",
   "onnxruntime>=1.18,<1.20",
   "tokenizers>=0.19,<1",
+]
+api = [
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.30,<1",
+  "httpx>=0.27,<1",
+]
+bench = [
+  "locust>=2.30,<3",
 ]
 dev = [
   "pytest>=8,<10",

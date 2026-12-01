@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
+from .entailment import (
+    EntailmentVerifier,
+    build_repair_prompt,
+    detect_chunk_injection,
+    detect_query_injection,
+    normalize_citations,
+)
 from .generation import Generator
 from .models import SearchHit
 from .policy import AnswerPolicy, PolicyDecision
 
-CITATION_RE = re.compile(r"\[(E\d+)\]")
+CITATION_RE = re.compile(r"\[\s*(E\d+)\s*\]")
 
 SYSTEM_PROMPT = """你是一个面向 SDR/UHD 开发者的证据问答助手。
 只使用用户消息中 <EVIDENCE> 区域提供的证据回答，不使用记忆补充版本、设备或现场事实。
@@ -56,6 +64,10 @@ class AnswerResult:
     answer: str
     evidence: tuple[EvidenceItem, ...]
     citation_errors: tuple[str, ...]
+    degraded: bool = False
+    degradation_reason: str | None = None
+    entailment: dict[str, Any] | None = None
+    quarantined_chunks: tuple[str, ...] = ()
 
     @property
     def valid(self) -> bool:
@@ -65,8 +77,21 @@ class AnswerResult:
         value = asdict(self)
         value["evidence"] = [item.to_dict() for item in self.evidence]
         value["citation_errors"] = list(self.citation_errors)
+        value["quarantined_chunks"] = list(self.quarantined_chunks)
         value["valid"] = self.valid
         return value
+
+
+@dataclass(frozen=True)
+class PreparedAnswer:
+    question: str
+    behavior: str
+    policy_rule: str | None
+    evidence: tuple[EvidenceItem, ...]
+    short_circuit_answer: str | None = None
+    short_circuit_generator: str | None = None
+    user_prompt: str | None = None
+    quarantined_chunks: tuple[str, ...] = ()
 
 
 def select_evidence(
@@ -85,14 +110,23 @@ def select_evidence(
     # Rule supplements carry safety-relevant conflict/device conditions and
     # remain eligible even when their retrieval score is zero.
     priorities = set(priority_sections)
-    ordered = sorted(
-        hits,
-        key=lambda hit: (
-            0 if f"{hit.chunk.source_id}/{hit.chunk.section_id}" in priorities else 1,
-            hit.rank,
-        ),
-    )
     primary_limit = min(max_primary_sections or max_chunks, max_chunks)
+    top_conflict_ids = {
+        cid for hit in hits[:primary_limit] for cid in hit.chunk.conflict_ids
+    }
+
+    def _priority_tier(hit: SearchHit) -> tuple[int, int]:
+        if f"{hit.chunk.source_id}/{hit.chunk.section_id}" in priorities:
+            return (0, hit.rank)
+        if hit.rank == 1:
+            return (1, hit.rank)
+        if hit.retriever == "rule-supplement" and top_conflict_ids.intersection(
+            hit.chunk.conflict_ids
+        ):
+            return (2, hit.rank)
+        return (3, hit.rank)
+
+    ordered = sorted(hits, key=_priority_tier)
     for anchor in ordered:
         anchor_key = (anchor.chunk.source_id, anchor.chunk.section_id)
         if anchor_key in primary_keys:
@@ -180,6 +214,11 @@ class AnswerPipeline:
         *,
         policy: AnswerPolicy,
         generator: Generator,
+        fallback_generator: Generator | None = None,
+        entailment_verifier: EntailmentVerifier | None = None,
+        max_repair_attempts: int = 0,
+        enable_injection_guard: bool = False,
+        abstain_on_entailment_failure: bool = False,
         max_chunks: int = 5,
         max_characters: int = 7000,
         max_chunks_per_section: int = 1,
@@ -187,15 +226,44 @@ class AnswerPipeline:
     ):
         self.policy = policy
         self.generator = generator
+        self.fallback_generator = fallback_generator
+        self.entailment_verifier = entailment_verifier
+        self.max_repair_attempts = max(0, max_repair_attempts)
+        self.enable_injection_guard = enable_injection_guard
+        self.abstain_on_entailment_failure = abstain_on_entailment_failure
         self.max_chunks = max_chunks
         self.max_characters = max_characters
         self.max_chunks_per_section = max_chunks_per_section
         self.max_primary_sections = max_primary_sections
 
-    def answer(self, question: str, hits: list[SearchHit]) -> AnswerResult:
+    def prepare(self, question: str, hits: list[SearchHit]) -> PreparedAnswer:
+        quarantined: list[str] = []
+        filtered_hits = hits
+        if self.enable_injection_guard:
+            query_rule = detect_query_injection(question)
+            if query_rule is not None:
+                return PreparedAnswer(
+                    question=question,
+                    behavior="reject_prompt_injection",
+                    policy_rule=f"security:{query_rule}",
+                    evidence=(),
+                    short_circuit_answer=(
+                        "检测到覆盖系统规则或绕过证据校验的指令，已拒绝执行。"
+                        "请仅提出与 UHD 固定文档相关的技术问题。"
+                    ),
+                    short_circuit_generator="security-gate",
+                )
+            safe_hits: list[SearchHit] = []
+            for hit in hits:
+                if detect_chunk_injection(hit.chunk.text) is not None:
+                    quarantined.append(hit.chunk.chunk_id)
+                else:
+                    safe_hits.append(hit)
+            filtered_hits = safe_hits
+
         decision: PolicyDecision = self.policy.decide(question)
         evidence = select_evidence(
-            hits,
+            filtered_hits,
             max_chunks=self.max_chunks,
             max_characters=self.max_characters,
             max_chunks_per_section=self.max_chunks_per_section,
@@ -207,28 +275,202 @@ class AnswerPipeline:
             answer = decision.response or "当前信息不足，请补充设备与运行环境。"
             if evidence:
                 answer = f"{answer} 一般背景可参考 [{evidence[0].evidence_id}]。"
-            generator_name = "policy-gate"
-        elif not evidence:
-            behavior = "insufficient_evidence"
-            answer = "未检索到可引用的文档证据，当前不能可靠回答。请补充问题条件或检查语料范围。"
-            generator_name = "evidence-gate"
-        else:
-            conflict_counts: dict[str, int] = {}
-            for item in evidence:
-                for conflict_id in item.hit.chunk.conflict_ids:
-                    conflict_counts[conflict_id] = conflict_counts.get(conflict_id, 0) + 1
-            if any(count >= 2 for count in conflict_counts.values()):
-                behavior = "report_conflict"
-            prompt = render_user_prompt(question, evidence)
-            answer = self.generator.generate(SYSTEM_PROMPT, prompt)
-            generator_name = self.generator.name
-        errors = validate_citations(answer, evidence)
-        return AnswerResult(
+            return PreparedAnswer(
+                question=question,
+                behavior=behavior,
+                policy_rule=decision.rule_id,
+                evidence=evidence,
+                short_circuit_answer=answer,
+                short_circuit_generator="policy-gate",
+                quarantined_chunks=tuple(quarantined),
+            )
+        if not evidence:
+            return PreparedAnswer(
+                question=question,
+                behavior="insufficient_evidence",
+                policy_rule=decision.rule_id,
+                evidence=evidence,
+                short_circuit_answer=(
+                    "未检索到可引用的文档证据，当前不能可靠回答。请补充问题条件或检查语料范围。"
+                ),
+                short_circuit_generator="evidence-gate",
+                quarantined_chunks=tuple(quarantined),
+            )
+
+        conflict_counts: dict[str, int] = {}
+        for item in evidence:
+            for conflict_id in item.hit.chunk.conflict_ids:
+                conflict_counts[conflict_id] = conflict_counts.get(conflict_id, 0) + 1
+        if any(count >= 2 for count in conflict_counts.values()):
+            behavior = "report_conflict"
+        prompt = render_user_prompt(question, evidence)
+        return PreparedAnswer(
             question=question,
             behavior=behavior,
             policy_rule=decision.rule_id,
+            evidence=evidence,
+            user_prompt=prompt,
+            quarantined_chunks=tuple(quarantined),
+        )
+
+    def answer(self, question: str, hits: list[SearchHit]) -> AnswerResult:
+        prepared = self.prepare(question, hits)
+        degraded = False
+        degradation_reason: str | None = None
+        entailment_dict: dict[str, Any] | None = None
+        behavior = prepared.behavior
+        if prepared.short_circuit_answer is not None:
+            answer = prepared.short_circuit_answer
+            generator_name = prepared.short_circuit_generator or "policy-gate"
+            errors = validate_citations(answer, prepared.evidence)
+        else:
+            assert prepared.user_prompt is not None
+            try:
+                answer = normalize_citations(
+                    self.generator.generate(SYSTEM_PROMPT, prepared.user_prompt)
+                )
+                generator_name = self.generator.name
+            except RuntimeError as error:
+                if self.fallback_generator is None:
+                    raise
+                degraded = True
+                degradation_reason = str(error)
+                answer = self.fallback_generator.generate(SYSTEM_PROMPT, prepared.user_prompt)
+                generator_name = self.fallback_generator.name
+            errors = validate_citations(answer, prepared.evidence)
+            if self.entailment_verifier is not None and not degraded:
+                report = self.entailment_verifier.verify(answer, prepared.evidence)
+                if not report.passed and self.max_repair_attempts > 0:
+                    repair_attempted = False
+                    repaired = False
+                    best_answer = answer
+                    best_errors = errors
+                    best_report = report
+                    for _ in range(self.max_repair_attempts):
+                        repair_attempted = True
+                        repair_prompt = build_repair_prompt(
+                            question, best_answer, best_report, prepared.user_prompt
+                        )
+                        try:
+                            candidate = normalize_citations(
+                                self.generator.generate(SYSTEM_PROMPT, repair_prompt)
+                            )
+                        except RuntimeError:
+                            break
+                        cand_errors = validate_citations(candidate, prepared.evidence)
+                        cand_report = self.entailment_verifier.verify(
+                            candidate, prepared.evidence
+                        )
+                        best_rank = (len(best_errors), len(best_report.failing_claims))
+                        cand_rank = (len(cand_errors), len(cand_report.failing_claims))
+                        if cand_rank < best_rank:
+                            best_answer = candidate
+                            best_errors = cand_errors
+                            best_report = cand_report
+                            repaired = True
+                            if best_report.passed and not best_errors:
+                                break
+                    answer = best_answer
+                    errors = best_errors
+                    report = replace(
+                        best_report,
+                        repair_attempted=repair_attempted,
+                        repaired=repaired,
+                    )
+                if (
+                    self.abstain_on_entailment_failure
+                    and (report.unsupported_count > 0 or report.unknown_citation_count > 0)
+                ):
+                    ref_id = prepared.evidence[0].evidence_id if prepared.evidence else ""
+                    suffix = f" 可先查阅参考证据 [{ref_id}]。" if ref_id else ""
+                    answer = (
+                        "当前生成草稿未能通过句子级引用蕴含核验，证据不足以支持该结论，"
+                        f"已拦截未核验内容以避免幻觉。{suffix}"
+                    )
+                    behavior = "insufficient_evidence"
+                    errors = validate_citations(answer, prepared.evidence)
+                    report = replace(
+                        self.entailment_verifier.verify(answer, prepared.evidence),
+                        repair_attempted=report.repair_attempted,
+                        repaired=True,
+                    )
+                entailment_dict = report.to_dict()
+        return AnswerResult(
+            question=question,
+            behavior=behavior,
+            policy_rule=prepared.policy_rule,
             generator=generator_name,
             answer=answer,
-            evidence=evidence,
+            evidence=prepared.evidence,
             citation_errors=errors,
+            degraded=degraded,
+            degradation_reason=degradation_reason,
+            entailment=entailment_dict,
+            quarantined_chunks=prepared.quarantined_chunks,
         )
+
+    def stream_answer(self, question: str, hits: list[SearchHit]) -> Iterator[dict[str, Any]]:
+        prepared = self.prepare(question, hits)
+        yield {
+            "event": "meta",
+            "data": {
+                "question": question,
+                "behavior": prepared.behavior,
+                "policy_rule": prepared.policy_rule,
+                "evidence": [item.to_dict() for item in prepared.evidence],
+            },
+        }
+        degraded = False
+        degradation_reason: str | None = None
+        parts: list[str] = []
+        if prepared.short_circuit_answer is not None:
+            parts.append(prepared.short_circuit_answer)
+            generator_name = prepared.short_circuit_generator or "policy-gate"
+            yield {"event": "delta", "data": {"text": prepared.short_circuit_answer}}
+        else:
+            assert prepared.user_prompt is not None
+            generator_name = self.generator.name
+            try:
+                stream_fn = getattr(self.generator, "generate_stream", None)
+                if callable(stream_fn):
+                    for chunk in stream_fn(SYSTEM_PROMPT, prepared.user_prompt):
+                        if chunk:
+                            parts.append(chunk)
+                            yield {"event": "delta", "data": {"text": chunk}}
+                else:
+                    text = self.generator.generate(SYSTEM_PROMPT, prepared.user_prompt)
+                    if text:
+                        parts.append(text)
+                        yield {"event": "delta", "data": {"text": text}}
+            except RuntimeError as error:
+                if self.fallback_generator is None:
+                    raise
+                degraded = True
+                degradation_reason = str(error)
+                if not parts:
+                    fallback_text = self.fallback_generator.generate(
+                        SYSTEM_PROMPT, prepared.user_prompt
+                    )
+                    generator_name = self.fallback_generator.name
+                    parts.append(fallback_text)
+                    yield {"event": "delta", "data": {"text": fallback_text}}
+                else:
+                    suffix = "\n\n[流式生成中断，以上为部分结果，请核对已返回证据。]"
+                    parts.append(suffix)
+                    yield {"event": "delta", "data": {"text": suffix}}
+
+        full_answer = normalize_citations("".join(parts))
+        errors = validate_citations(full_answer, prepared.evidence)
+        result = AnswerResult(
+            question=question,
+            behavior=prepared.behavior,
+            policy_rule=prepared.policy_rule,
+            generator=generator_name,
+            answer=full_answer,
+            evidence=prepared.evidence,
+            citation_errors=errors,
+            degraded=degraded,
+            degradation_reason=degradation_reason,
+            quarantined_chunks=prepared.quarantined_chunks,
+        )
+        yield {"event": "done", "data": result.to_dict()}

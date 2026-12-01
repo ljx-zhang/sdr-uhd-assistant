@@ -2,7 +2,7 @@
 
 一个面向软件无线电开发者的、可本地运行的中英跨语言技术问答系统。用户用中文描述 UHD/USRP 问题，系统从固定版本的英文官方文档中检索证据，使用本地量化 LLM 生成简短答案，并保留来源 URL、提交号、SHA256、章节和原始行号。
 
-项目当前为 `v0.2.0`：检索、证据装配、回答策略、本地生成、引用校验和批量评测已经贯通。它不连接真实 USRP，也不会把文档知识冒充成现场测量结果。
+项目当前为 `v0.3.0`：在 `v0.2.0` 的检索、证据装配、回答策略、本地生成、引用校验和批量评测基础上，新增 FastAPI HTTP/SSE 服务化接口、上游故障优雅降级、Docker 容器化部署、Pytest 接口自动化回归、Locust 并发压测以及 36 题隔离对抗集与句子级引用蕴含/幻觉闭环。它不连接真实 USRP，也不会把文档知识冒充成现场测量结果。
 
 ## 为什么它不是一个简单的 RAG Demo
 
@@ -42,6 +42,17 @@
 | 中位端到端延迟 | 1.11 s |
 
 这些数字**不是答案准确率**。问题和术语词典属于可见开发集，`evaluate-answers` 也不会自动判断自然语言结论是否正确。针对 6 道高风险题的人工抽查中，4 道核心答案可接受，2 道仍需修改：通用 overflow 描述遗漏设备/传输差异，streamer 问题漏写了启动流命令。详见 [`reports/dev-answering-2026-09-22.md`](reports/dev-answering-2026-09-22.md)。
+
+### 隔离对抗集与幻觉闭环评测（`v0.3.0`）
+
+在不参与词典与策略调优的 **36 题隔离对抗集**（[`data/heldout-questions.json`](data/heldout-questions.json)，覆盖未见多步操作、文档冲突、跨库拒答诱导与直接/间接文档 Prompt 注入）上，本机 RTX 5060（`Qwen3-4B-Q4_K_M`）实测结果见 [`reports/heldout-hallucination-eval-2026-12-01.md`](reports/heldout-hallucination-eval-2026-12-01.md)：
+
+- **未见章节检索泛化**（23 题）：术语扩展 BM25 的 `MRR@10` 从开发集 `0.8113` 降至 `0.7167`，**Hybrid（BM25 + E5 RRF）保持 `0.8385`（`+12.18 pp`）**。
+- **句子级引用蕴含与纵深防御闭环**（基线纯语法校验 -> Hybrid + 注入隔离门 + Hybrid-NLI 校验 + 一轮受控修复与拒答）：
+  - 整答蕴含通过率：`45.45% -> 78.79%`（`+33.34 pp`）
+  - 句子级证据支持率：`73.26% -> 90.70%`（`+17.44 pp`）
+  - 错引率（`misattributed`）：`2.33% -> 0.00%`；无证据幻觉率（`unsupported`）：`8.14% -> 0.00%`；非法引用率：`1.16% -> 0.00%`
+  - 间接文档块 Prompt 注入拦截率（`H33–H36`）：`50.0% -> 100.0%`（4/4）
 
 ## 快速开始：检索与证据预览
 
@@ -104,15 +115,62 @@ sdr-assistant evaluate --mode hybrid
 
 默认模型固定为 `intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3`。系统自动添加 E5 的 `query:` / `passage:` 前缀，并在编码前拒绝超过 512 token 的输入，避免静默截断。当前 `ask` 默认走开发集证据覆盖更好的术语 BM25；混合检索仍可显式选择。
 
+## HTTP/SSE 服务化与并发压测
+
+安装服务与压测可选依赖：
+
+```powershell
+python -m pip install -e ".[dev,api,bench]"
+```
+
+启动 FastAPI 问答服务（默认仅绑定 `127.0.0.1:8001`）：
+
+```powershell
+# 1) 证据预览模式（无需 GPU / 推理后端）
+sdr-assistant serve --port 8001
+
+# 2) 连接本地 RTX 5060 llama-server（默认开启 --parallel 4 多槽位并发）
+.\scripts\run_llama_server.ps1 -Parallel 4
+sdr-assistant serve --port 8001 --generator openai-compatible --endpoint http://127.0.0.1:8080
+
+# 3) 连接实验室 A100 vLLM（通过 SSH 隧道转发 8000 端口）
+$env:LLM_BASE_URL = "http://127.0.0.1:8000"
+$env:LLM_MODEL = "Qwen/Qwen2.5-7B-Instruct"
+sdr-assistant serve --port 8001
+```
+
+提供三个核心接口：
+
+- `GET /health`：返回文档快照校验状态、分块数、已加载检索模式与上游 LLM 探测状态（上游不可达且开启降级时返回 `degraded`）。
+- `POST /v1/ask`：返回 `behavior`、`answer`、`evidence`、`citation_errors`、`degraded` 及分阶段耗时（`retrieval_ms` / `generation_ms` / `total_ms`）；上游超时或断开时默认优雅降级为确定性证据预览。
+- `POST /v1/ask/stream`：SSE 流式输出（`meta` -> `delta` -> `done`），并在结束事件记录首字延迟 `ttft_ms` 与引用校验结果。
+
+使用 Locust 运行无头并发压测并汇总 Markdown 表格（RTX 5060 实测数据与故障降级验证见 [`reports/service-benchmark-2026-12-01.md`](reports/service-benchmark-2026-12-01.md)）：
+
+```powershell
+locust -f scripts/locustfile.py --headless -u 4 -r 2 -t 60s `
+  --host http://127.0.0.1:8001 --csv artifacts/bench_local_u4
+python scripts/summarize_locust.py local_u4=artifacts/bench_local_u4_stats.csv
+```
+
+Docker 镜像在构建期自动执行 `sdr-assistant verify` 与 `sdr-assistant build`：
+
+```bash
+docker build -t sdr-uhd-assistant:0.3.0 .
+docker run --rm -p 8001:8001 -e LLM_BASE_URL=http://host.docker.internal:8080 sdr-uhd-assistant:0.3.0
+```
+
 ## 主要命令
 
 - `verify`：核验固定文档快照。
 - `build`：解析 Doxygen 并生成 JSONL 分块。
 - `search`：运行 BM25、术语 BM25、dense 或 hybrid 检索。
 - `ask`：策略判断、证据装配、生成和引用校验。
+- `serve`：启动 FastAPI HTTP/SSE 服务（支持本地 `llama.cpp` 与远端 `vLLM` 无缝切换）。
 - `evaluate`：评估检索排名。
 - `evaluate-policy`：评估信息不足问题的拒答/追问策略。
 - `evaluate-answers`：记录行为、证据覆盖、引用和延迟；不冒充语义正确率。
+- `evaluate-hallucination`：在 36 题隔离对抗集上评估多步操作、文档冲突、跨库拒答、直接/间接 Prompt 注入防护与句子级引用蕴含。
 
 ## 项目结构
 
@@ -138,7 +196,7 @@ sdr-assistant verify
 sdr-assistant build
 ```
 
-当前共有 21 项测试。GitHub Actions 在 Python 3.10、3.11 和 3.12 上执行快照校验、语料构建和无模型测试；CI 不下载数 GB 的生成模型。
+当前共有 76 项自动化测试（21 项核心单测与语料集成测试 + 40 项 FastAPI/SSE/降级接口测试 + 15 项句子级引用蕴含、受控修复、注入隔离与隔离集一致性测试）。GitHub Actions 在 Python 3.10、3.11 和 3.12 上执行快照校验、语料构建和无模型测试；CI 不下载数 GB 的生成模型。
 
 ## 数据、许可与边界
 
