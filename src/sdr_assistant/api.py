@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
+from .agent import ToolUseAgent
 from .answering import AnswerPipeline
 from .bm25 import BM25Retriever
 from .corpus import load_json, read_chunks, verify_snapshot
@@ -26,6 +27,7 @@ from .entailment import (
     LexicalEntailmentVerifier,
 )
 from .generation import EvidencePreviewGenerator, Generator, OpenAICompatibleGenerator
+from .mcp_server import SDRToolRuntime
 from .models import Chunk, SearchHit
 from .policy import AnswerPolicy
 from .query import TerminologyExpander
@@ -186,6 +188,42 @@ class AskResponse(BaseModel):
     timings_ms: TimingsMs
 
 
+class AgentAskRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=1000)
+    mode: RetrievalMode | None = None
+    max_steps: int | None = Field(default=None, ge=1, le=8)
+
+    @field_validator("question")
+    @classmethod
+    def _validate_question(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("question must not be blank")
+        return cleaned
+
+
+class AgentAskResponse(BaseModel):
+    request_id: str
+    question: str
+    mode: str
+    behavior: str
+    policy_rule: str | None
+    generator: str
+    answer: str
+    evidence: list[dict[str, Any]]
+    citation_errors: list[str]
+    valid: bool
+    steps: list[dict[str, Any]]
+    tool_calls_count: int
+    stop_reason: str
+    guardrail_events: list[str] = Field(default_factory=list)
+    quarantined_chunks: list[str] = Field(default_factory=list)
+    degraded: bool
+    degradation_reason: str | None
+    entailment: dict[str, Any] | None = None
+    total_ms: float
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok", "degraded", "unhealthy"]
     version: str
@@ -216,6 +254,7 @@ class AssistantService:
         chunk_count: int,
         snapshot_verifier: SnapshotVerifier,
         upstream_probe: UpstreamProbe | None = None,
+        agent: ToolUseAgent | None = None,
     ) -> None:
         self._search_fn = search_fn
         self.pipeline = pipeline
@@ -224,6 +263,7 @@ class AssistantService:
         self.chunk_count = chunk_count
         self._snapshot_verifier = snapshot_verifier
         self._upstream_probe = upstream_probe
+        self.agent = agent
         self._cached_snapshot_failures = list(snapshot_verifier())
 
     @classmethod
@@ -316,8 +356,9 @@ class AssistantService:
                     generator, expander=expander
                 )
 
+        policy = AnswerPolicy.from_file(config.policy_path)
         pipeline = AnswerPipeline(
-            policy=AnswerPolicy.from_file(config.policy_path),
+            policy=policy,
             generator=generator,
             fallback_generator=fallback_generator,
             entailment_verifier=entailment_verifier,
@@ -329,6 +370,31 @@ class AssistantService:
             max_chunks_per_section=int(context["max_chunks_per_section"]),
             max_primary_sections=int(context["max_primary_sections"]),
         )
+        runtime = SDRToolRuntime(
+            chunks=chunks,
+            search_fn=search_fn,
+            policy=policy,
+            rules=rules,
+            pipeline=pipeline,
+            expander=expander,
+            available_modes=tuple(available_modes),
+            default_mode=config.retrieval_mode,
+            manifest_path=config.manifest_path,
+            enable_injection_guard=True,
+        )
+        agent = ToolUseAgent(
+            runtime=runtime,
+            chat_client=generator if isinstance(generator, OpenAICompatibleGenerator) else None,
+            fallback_generator=(
+                fallback_generator
+                if isinstance(fallback_generator, EvidencePreviewGenerator)
+                else None
+            ),
+            entailment_verifier=entailment_verifier,
+            max_repair_attempts=config.max_repair_attempts,
+            enable_injection_guard=True,
+            abstain_on_entailment_failure=config.abstain_on_entailment_failure,
+        )
         return cls(
             search_fn=search_fn,
             pipeline=pipeline,
@@ -337,6 +403,7 @@ class AssistantService:
             chunk_count=len(chunks),
             snapshot_verifier=lambda: verify_snapshot(config.data_root, config.manifest_path),
             upstream_probe=upstream_probe,
+            agent=agent,
         )
 
     def resolve_mode(self, mode: str | None) -> str:
@@ -412,6 +479,31 @@ class AssistantService:
                 total_ms=round(total_ms, 2),
             ),
             **data,
+        )
+
+    def agent_ask(self, request: AgentAskRequest, *, request_id: str) -> AgentAskResponse:
+        if self.agent is None:
+            raise RuntimeError("ToolUseAgent is not configured on this service instance")
+        mode = self.resolve_mode(request.mode)
+        runner = self.agent
+        if request.max_steps is not None and request.max_steps != runner.max_steps:
+            runner = ToolUseAgent(
+                runtime=runner.runtime,
+                chat_client=runner.chat_client,
+                fallback_generator=runner.fallback_generator,
+                entailment_verifier=runner.entailment_verifier,
+                max_steps=request.max_steps,
+                max_tool_calls_per_turn=runner.max_tool_calls_per_turn,
+                max_evidence_items=runner.max_evidence_items,
+                enable_injection_guard=runner.enable_injection_guard,
+                abstain_on_entailment_failure=runner.abstain_on_entailment_failure,
+                allowed_tools=runner.allowed_tools,
+            )
+        result = runner.run(request.question, mode=mode)
+        return AgentAskResponse(
+            request_id=request_id,
+            mode=mode,
+            **result.to_dict(),
         )
 
     def prepare_stream(
@@ -527,5 +619,17 @@ def create_app(
                 "X-Request-ID": request_id,
             },
         )
+
+    @app.post("/v1/agent/ask", response_model=AgentAskResponse)
+    def agent_ask(request: AgentAskRequest, response: Response) -> AgentAskResponse:
+        svc = get_service()
+        request_id = uuid.uuid4().hex[:12]
+        response.headers["X-Request-ID"] = request_id
+        try:
+            return svc.agent_ask(request, request_id=request_id)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except RuntimeError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
 
     return app

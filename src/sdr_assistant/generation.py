@@ -13,16 +13,107 @@ from typing import Any, Protocol
 
 THINK_OPEN = "<think>"
 THINK_CLOSE = "</think>"
+TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
 
 
 class GenerationError(RuntimeError):
     """Raised when an upstream generation backend fails or returns malformed data."""
 
 
+@dataclass(frozen=True)
+class ToolCallRequest:
+    id: str
+    name: str
+    arguments_raw: str
+    arguments: dict[str, Any] | None = None
+    parse_error: str | None = None
+
+
+@dataclass(frozen=True)
+class ChatTurnResponse:
+    content: str
+    tool_calls: tuple[ToolCallRequest, ...] = ()
+    finish_reason: str | None = None
+    raw_message: dict[str, Any] | None = None
+
+
+def parse_tool_arguments_json(raw: Any) -> tuple[dict[str, Any] | None, str, str | None]:
+    if isinstance(raw, dict):
+        return dict(raw), json.dumps(raw, ensure_ascii=False), None
+    text = str(raw or "").strip()
+    if not text:
+        return {}, "{}", None
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as error:
+        return None, text, f"invalid JSON arguments: {error}"
+    if not isinstance(parsed, dict):
+        return None, text, "tool arguments must decode to a JSON object"
+    return parsed, text, None
+
+
+def extract_inline_tool_calls(content: str) -> tuple[str, tuple[ToolCallRequest, ...]]:
+    """Parse fallback <tool_call>{...}</tool_call> blocks when backend omits native tool_calls."""
+    matches = list(TOOL_CALL_TAG_RE.finditer(content))
+    if not matches:
+        return content, ()
+    calls: list[ToolCallRequest] = []
+    for index, match in enumerate(matches, start=1):
+        block = match.group(1)
+        try:
+            payload = json.loads(block)
+        except json.JSONDecodeError as error:
+            calls.append(
+                ToolCallRequest(
+                    id=f"inline_call_{index}",
+                    name="",
+                    arguments_raw=block,
+                    arguments=None,
+                    parse_error=f"invalid <tool_call> JSON: {error}",
+                )
+            )
+            continue
+        if not isinstance(payload, dict) or not payload.get("name"):
+            calls.append(
+                ToolCallRequest(
+                    id=f"inline_call_{index}",
+                    name="",
+                    arguments_raw=block,
+                    arguments=None,
+                    parse_error="missing tool name in <tool_call> payload",
+                )
+            )
+            continue
+        args, raw_args, parse_error = parse_tool_arguments_json(payload.get("arguments", {}))
+        calls.append(
+            ToolCallRequest(
+                id=str(payload.get("id") or f"inline_call_{index}"),
+                name=str(payload["name"]).strip(),
+                arguments_raw=raw_args,
+                arguments=args,
+                parse_error=parse_error,
+            )
+        )
+    cleaned = TOOL_CALL_TAG_RE.sub("", content).strip()
+    return cleaned, tuple(calls)
+
+
 class Generator(Protocol):
     name: str
 
     def generate(self, system_prompt: str, user_prompt: str) -> str: ...
+
+
+class ToolChatClient(Protocol):
+    name: str
+
+    def generate_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        tool_choice: str = "auto",
+    ) -> ChatTurnResponse: ...
 
 
 def strip_reasoning_markup(text: str) -> str:
@@ -241,6 +332,86 @@ class OpenAICompatibleGenerator:
         tail = reasoning_filter.finalize()
         if tail:
             yield tail
+
+    def generate_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        tool_choice: str = "auto",
+    ) -> ChatTurnResponse:
+        endpoint = self.completions_endpoint
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "stream": False,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
+
+        request = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=self._headers(),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise GenerationError(
+                f"Local generation endpoint is unavailable: {endpoint} ({error})"
+            ) from error
+        except json.JSONDecodeError as error:
+            raise GenerationError(
+                f"Generation endpoint returned non-JSON payload: {endpoint} ({error})"
+            ) from error
+
+        try:
+            choice = body["choices"][0]
+            message = choice["message"]
+            finish_reason = choice.get("finish_reason")
+        except (KeyError, IndexError, TypeError) as error:
+            raise GenerationError(
+                "Generation endpoint returned an invalid chat-completions payload"
+            ) from error
+
+        raw_content = message.get("content")
+        cleaned_content = strip_reasoning_markup(str(raw_content or ""))
+
+        native_calls = message.get("tool_calls") or []
+        parsed_calls: list[ToolCallRequest] = []
+        if isinstance(native_calls, list) and native_calls:
+            for index, raw_call in enumerate(native_calls, start=1):
+                if not isinstance(raw_call, dict):
+                    continue
+                fn = raw_call.get("function") or {}
+                call_id = str(raw_call.get("id") or f"call_{index}")
+                name = str(fn.get("name") or "").strip() if isinstance(fn, dict) else ""
+                args_raw = fn.get("arguments", "{}") if isinstance(fn, dict) else "{}"
+                args, serialized, parse_error = parse_tool_arguments_json(args_raw)
+                parsed_calls.append(
+                    ToolCallRequest(
+                        id=call_id,
+                        name=name,
+                        arguments_raw=serialized,
+                        arguments=args,
+                        parse_error=parse_error,
+                    )
+                )
+        elif tools and "<tool_call>" in cleaned_content:
+            cleaned_content, inline_calls = extract_inline_tool_calls(cleaned_content)
+            parsed_calls.extend(inline_calls)
+
+        return ChatTurnResponse(
+            content=cleaned_content,
+            tool_calls=tuple(parsed_calls),
+            finish_reason=str(finish_reason) if finish_reason is not None else None,
+            raw_message=message if isinstance(message, dict) else None,
+        )
 
     def probe_health(self, timeout_seconds: float = 2.0) -> dict[str, Any]:
         models_url = derive_models_endpoint(self.endpoint)

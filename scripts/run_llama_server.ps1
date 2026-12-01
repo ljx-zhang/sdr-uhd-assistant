@@ -5,7 +5,8 @@ param(
     [int]$Port = 8080,
     [int]$Parallel = 4,
     [int]$SlotContext = 4096,
-    [string]$KvCacheType = "q8_0"
+    [string]$KvCacheType = "q8_0",
+    [switch]$Jinja
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,8 +15,24 @@ $ResolvedServer = Resolve-Path -LiteralPath (Join-Path $ProjectRoot $LlamaServer
 $ResolvedModel = Resolve-Path -LiteralPath (Join-Path $ProjectRoot $ModelPath)
 $TotalContext = $SlotContext * [Math]::Max(1, $Parallel)
 
-& $ResolvedServer.Path -m $ResolvedModel.Path --host $BindHost --port $Port `
-    -c $TotalContext --parallel $Parallel --gpu-layers all `
-    --flash-attn on --cache-type-k $KvCacheType --cache-type-v $KvCacheType `
-    --reasoning off --reasoning-format none `
-    --offline --no-webui --cache-prompt
+$ServerArgs = @(
+    "-m", $ResolvedModel.Path,
+    "--host", $BindHost,
+    "--port", $Port,
+    "-c", $TotalContext,
+    "--parallel", $Parallel,
+    "--gpu-layers", "all",
+    "--flash-attn", "on",
+    "--cache-type-k", $KvCacheType,
+    "--cache-type-v", $KvCacheType,
+    "--reasoning", "off",
+    "--reasoning-format", "none",
+    "--offline",
+    "--no-webui",
+    "--cache-prompt"
+)
+if ($Jinja) {
+    $ServerArgs += "--jinja"
+}
+
+& $ResolvedServer.Path @ServerArgs

@@ -57,3 +57,15 @@ The recommended server binds only to `127.0.0.1`, disables its Web UI and tool u
 - `POST /v1/ask/stream` streams Server-Sent Events (`meta` -> `delta` -> `done`) and records `ttft_ms` in the terminal `done` event.
 - When `enable_fallback` is active (default), upstream connection errors, timeouts, or malformed OpenAI payloads degrade deterministically to `EvidencePreviewGenerator` with `degraded: true` and `degradation_reason` preserved.
 - Switching between local `llama-server` (RTX 5060) and remote `vLLM` (A100) only changes `LLM_BASE_URL` / `LLM_MODEL` environment variables.
+
+## MCP Server and Controlled Tool-Use Agent contract (`v0.4.0`)
+
+`src/sdr_assistant/mcp_server.py` and `src/sdr_assistant/agent.py` share a single read-only `SDRToolRuntime`:
+
+- **MCP JSON-RPC 2.0 stdio server (`sdr-assistant mcp`)**: Implements `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, and `resources/read` (`uhd://manifest`, `uhd://conflicts`, `uhd://chunk/{chunk_id}`) with zero external SDK dependency. All 5 domain tools (`check_policy_gate`, `search_uhd_docs`, `inspect_device_conflicts`, `verify_answer_citations`, `ask_uhd_assistant`) enforce strict JSON Schema validation (`additionalProperties: false`, explicit bool-vs-int checks, range limits) and declare `readOnlyHint: true` / `destructiveHint: false`.
+- **Controlled Tool-Use Agent (`ToolUseAgent`, `POST /v1/agent/ask`, `sdr-assistant agent-ask`)**: Executes a bounded OpenAI function-calling loop (with inline `<tool_call>` fallback parsing) guarded by five deterministic controls:
+  1. Pre-loop `security_gate` and `policy_gate` short-circuiting (`0` LLM/tool calls for direct injections and live-state questions).
+  2. Read-only tool whitelist + strict argument JSON Schema enforcement (rejects unknown/write tools and out-of-range arguments cleanly).
+  3. Step budget (`max_steps`) + canonical duplicate-call cycle breaker + final tool-free synthesis fallback.
+  4. Tool-observation prompt-injection quarantine (`quarantined_chunks` stripped before returning observations to the LLM) and session-wide deduplicated evidence IDs (`E1..Ek`).
+  5. Post-answer 1-shot monotonic citation/entailment repair (`max_repair_attempts`), abstention on unrecoverable unsupported claims, and deterministic `EvidencePreviewGenerator` fallback on upstream `GenerationError`.

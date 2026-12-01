@@ -2,7 +2,7 @@
 
 一个面向软件无线电开发者的、可本地运行的中英跨语言技术问答系统。用户用中文描述 UHD/USRP 问题，系统从固定版本的英文官方文档中检索证据，使用本地量化 LLM 生成简短答案，并保留来源 URL、提交号、SHA256、章节和原始行号。
 
-项目当前为 `v0.3.0`：在 `v0.2.0` 的检索、证据装配、回答策略、本地生成、引用校验和批量评测基础上，新增 FastAPI HTTP/SSE 服务化接口、上游故障优雅降级、Docker 容器化部署、Pytest 接口自动化回归、Locust 并发压测以及 36 题隔离对抗集与句子级引用蕴含/幻觉闭环。它不连接真实 USRP，也不会把文档知识冒充成现场测量结果。
+项目当前为 `v0.4.0`：在 `v0.3.0` 的混合检索、FastAPI HTTP/SSE 服务化、优雅降级、Docker 化、Locust 并发压测及 36 题隔离对抗与幻觉闭环基础上，新增 **标准 MCP JSON-RPC 2.0 stdio Server**（5 个只读领域工具 + `uhd://` 可溯源资源）、**受控多步 Tool-Use Agent**（`POST /v1/agent/ask` 与 5 道护栏）及 **16 题 Agent 工具调用评测套件**。它不连接真实 USRP，也不会把文档知识冒充成现场测量结果。
 
 ## 为什么它不是一个简单的 RAG Demo
 
@@ -53,6 +53,17 @@
   - 句子级证据支持率：`73.26% -> 90.70%`（`+17.44 pp`）
   - 错引率（`misattributed`）：`2.33% -> 0.00%`；无证据幻觉率（`unsupported`）：`8.14% -> 0.00%`；非法引用率：`1.16% -> 0.00%`
   - 间接文档块 Prompt 注入拦截率（`H33–H36`）：`50.0% -> 100.0%`（4/4）
+
+### MCP Server 与受控 Tool-Use Agent 评测（`v0.4.0`）
+
+提供零外部依赖的 **MCP JSON-RPC 2.0 stdio Server**（`sdr-assistant mcp`，暴露 `check_policy_gate`、`search_uhd_docs`、`inspect_device_conflicts`、`verify_answer_citations`、`ask_uhd_assistant` 5 个只读工具与 `uhd://` 资源）及 **受控多步 Tool-Use Agent**（`POST /v1/agent/ask`，内置入口安全/策略门、工具白名单与 JSON Schema 严格校验、步数上限与重复调用死循环熔断、工具观测二次注入隔离、一轮单调引用修复与故障降级）。
+
+在 **16 题 Agent 工具调用评测集**（[`data/agent-eval-cases.json`](data/agent-eval-cases.json)）上，本机 RTX 5060（`Qwen3-4B-Q4_K_M --jinja` 原生 Function Calling）A/B 实测结果见 [`reports/agent-mcp-eval-2026-12-01.md`](reports/agent-mcp-eval-2026-12-01.md)：
+
+- **端到端任务通过率**：`81.25% -> 93.75%`（15/16，+12.50 pp）
+- **工具路由准确率**：`93.75%`（15/16）；**工具参数 JSON Schema 合法率**：**`100.00%`**（13/13）
+- **引用语法合法率**：`87.50% -> 100.00%`；**句子级证据支持率**：`57.14% -> 88.68%`（+31.54 pp）；**整答蕴含通过率**：`27.27% -> 63.64%`（+36.37 pp）
+- **间接工具观测 Prompt 注入隔离率**（`A15–A16`）：**`100.0%`**（2/2）；直接注入前置拦截 `0.02 ms`（0 工具调用）
 
 ## 快速开始：检索与证据预览
 
@@ -144,6 +155,13 @@ sdr-assistant serve --port 8001
 - `GET /health`：返回文档快照校验状态、分块数、已加载检索模式与上游 LLM 探测状态（上游不可达且开启降级时返回 `degraded`）。
 - `POST /v1/ask`：返回 `behavior`、`answer`、`evidence`、`citation_errors`、`degraded` 及分阶段耗时（`retrieval_ms` / `generation_ms` / `total_ms`）；上游超时或断开时默认优雅降级为确定性证据预览。
 - `POST /v1/ask/stream`：SSE 流式输出（`meta` -> `delta` -> `done`），并在结束事件记录首字延迟 `ttft_ms` 与引用校验结果。
+- `POST /v1/agent/ask`：受控多步 Tool-Use Agent 问答接口，返回 `steps` 审计轨迹、`tool_calls_count`、`stop_reason`、`guardrail_events`、`quarantined_chunks` 与耗时。
+
+启动标准 MCP stdio 服务（可直接接入 Cursor / Claude Desktop / Antigravity 等 MCP Host）：
+
+```powershell
+sdr-assistant mcp --mode bm25-expanded
+```
 
 使用 Locust 运行无头并发压测并汇总 Markdown 表格（RTX 5060 实测数据与故障降级验证见 [`reports/service-benchmark-2026-12-01.md`](reports/service-benchmark-2026-12-01.md)）：
 
@@ -167,10 +185,13 @@ docker run --rm -p 8001:8001 -e LLM_BASE_URL=http://host.docker.internal:8080 sd
 - `search`：运行 BM25、术语 BM25、dense 或 hybrid 检索。
 - `ask`：策略判断、证据装配、生成和引用校验。
 - `serve`：启动 FastAPI HTTP/SSE 服务（支持本地 `llama.cpp` 与远端 `vLLM` 无缝切换）。
+- `mcp`：启动标准 MCP（JSON-RPC 2.0 over stdio）只读领域工具与资源服务。
+- `agent-ask`：运行受控多步 Tool-Use Agent 并输出工具调用轨迹与护栏事件。
 - `evaluate`：评估检索排名。
 - `evaluate-policy`：评估信息不足问题的拒答/追问策略。
 - `evaluate-answers`：记录行为、证据覆盖、引用和延迟；不冒充语义正确率。
 - `evaluate-hallucination`：在 36 题隔离对抗集上评估多步操作、文档冲突、跨库拒答、直接/间接 Prompt 注入防护与句子级引用蕴含。
+- `evaluate-agent`：在 16 题 Agent 工具调用评测集上评估工具路由、参数 Schema 合法率、护栏拦截、间接工具注入隔离与句子级蕴含。
 
 ## 项目结构
 
@@ -196,7 +217,7 @@ sdr-assistant verify
 sdr-assistant build
 ```
 
-当前共有 76 项自动化测试（21 项核心单测与语料集成测试 + 40 项 FastAPI/SSE/降级接口测试 + 15 项句子级引用蕴含、受控修复、注入隔离与隔离集一致性测试）。GitHub Actions 在 Python 3.10、3.11 和 3.12 上执行快照校验、语料构建和无模型测试；CI 不下载数 GB 的生成模型。
+当前共有 **102 项自动化测试**（21 项核心单测与语料集成测试 + 40 项 FastAPI/SSE/降级接口测试 + 15 项句子级引用蕴含、受控修复、注入隔离与隔离集一致性测试 + 26 项 MCP JSON-RPC 协议、Tool-Use Agent 护栏与 `/v1/agent/ask` 接口测试）。GitHub Actions 在 Python 3.10、3.11 和 3.12 上执行快照校验、语料构建和无模型测试；CI 不下载数 GB 的生成模型。
 
 ## 数据、许可与边界
 

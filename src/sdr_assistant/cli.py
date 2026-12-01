@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .agent import ToolUseAgent
+from .agent_evaluation import evaluate_agent
 from .answer_evaluation import evaluate_answers
 from .answering import AnswerPipeline
 from .bm25 import BM25Retriever
@@ -20,6 +22,7 @@ from .entailment import (
 from .evaluation import evaluate_retrieval, write_evaluation
 from .generation import EvidencePreviewGenerator, OpenAICompatibleGenerator
 from .hallucination_evaluation import evaluate_hallucination
+from .mcp_server import MCPServer, SDRToolRuntime
 from .models import SearchHit
 from .policy import AnswerPolicy
 from .policy_evaluation import evaluate_policy
@@ -30,6 +33,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_ROOT = PROJECT_ROOT / "data" / "uhd-4.5.0.0"
 DEFAULT_QUESTIONS = PROJECT_ROOT / "data" / "dev-questions.json"
 DEFAULT_HELDOUT_QUESTIONS = PROJECT_ROOT / "data" / "heldout-questions.json"
+DEFAULT_AGENT_CASES = PROJECT_ROOT / "data" / "agent-eval-cases.json"
 DEFAULT_MANIFEST = DEFAULT_DATA_ROOT / "snapshot-manifest.json"
 DEFAULT_RULES = PROJECT_ROOT / "config" / "corpus_rules.json"
 DEFAULT_TERMINOLOGY = PROJECT_ROOT / "config" / "terminology.json"
@@ -372,6 +376,145 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_tool_runtime(args: argparse.Namespace) -> tuple[SDRToolRuntime, Any]:
+    chunks = read_chunks(args.chunks)
+    rules = load_json(args.rules)
+    expander = TerminologyExpander.from_file(args.terminology)
+    raw_bm25 = BM25Retriever(chunks, name="bm25-raw")
+    expanded_bm25 = BM25Retriever(chunks, name="bm25-expanded")
+    need_dense = getattr(args, "enable_dense", False) or args.mode in {"dense", "hybrid"}
+    dense = _dense_retriever(args, chunks) if need_dense else None
+    available_modes: list[str] = ["bm25", "bm25-expanded"]
+    if dense is not None:
+        available_modes.extend(["dense", "hybrid"])
+
+    def search_fn(query: str, mode: str, top_k: int, supplement: bool) -> list[SearchHit]:
+        candidate_k = max(int(args.candidate_k), top_k)
+        if mode == "bm25":
+            hits = raw_bm25.search(query, candidate_k)
+        elif mode == "bm25-expanded":
+            hits = expanded_bm25.search(expander.expand(query).expanded_query, candidate_k)
+        elif mode == "dense":
+            if dense is None:
+                raise ValueError("Dense retrieval is not enabled")
+            hits = dense.search(query, candidate_k)
+        elif mode == "hybrid":
+            if dense is None:
+                raise ValueError("Hybrid retrieval requires dense retrieval")
+            keyword_hits = expanded_bm25.search(
+                expander.expand(query).expanded_query, candidate_k
+            )
+            dense_hits = dense.search(query, candidate_k)
+            hits = reciprocal_rank_fusion(
+                [keyword_hits, dense_hits], top_k=candidate_k, constant=int(args.rrf_constant)
+            )
+        else:
+            raise ValueError(f"Unsupported retrieval mode: {mode}")
+        if supplement:
+            return supplement_related(
+                query,
+                hits,
+                chunks,
+                max_primary=top_k,
+                relation_rules=rules.get("supplement_relations", []),
+                conflict_rules=rules.get("conflicts", []),
+            )
+        return hits[:top_k]
+
+    pipeline = _make_answer_pipeline(args)
+    runtime = SDRToolRuntime(
+        chunks=chunks,
+        search_fn=search_fn,
+        policy=pipeline.policy,
+        rules=rules,
+        pipeline=pipeline,
+        expander=expander,
+        available_modes=tuple(available_modes),
+        default_mode=args.mode,
+        manifest_path=getattr(args, "manifest", DEFAULT_MANIFEST),
+        enable_injection_guard=bool(getattr(args, "injection_guard", True)),
+    )
+    return runtime, pipeline
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    runtime, _ = _build_tool_runtime(args)
+    server = MCPServer(runtime)
+    return server.serve_stdio()
+
+
+def _cmd_agent_ask(args: argparse.Namespace) -> int:
+    runtime, pipeline = _build_tool_runtime(args)
+    chat_client = (
+        pipeline.generator if isinstance(pipeline.generator, OpenAICompatibleGenerator) else None
+    )
+    agent = ToolUseAgent(
+        runtime=runtime,
+        chat_client=chat_client,
+        fallback_generator=EvidencePreviewGenerator() if not args.no_fallback else None,
+        entailment_verifier=pipeline.entailment_verifier,
+        max_steps=args.max_steps,
+        max_repair_attempts=args.max_repair_attempts,
+        enable_injection_guard=args.injection_guard,
+        abstain_on_entailment_failure=args.abstain_on_failure,
+    )
+    result = agent.run(args.query, mode=args.mode)
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.valid else 1
+    print(result.answer)
+    print(
+        f"\n[Agent] behavior={result.behavior} stop_reason={result.stop_reason} "
+        f"tool_calls={result.tool_calls_count} degraded={result.degraded} "
+        f"total_ms={result.total_ms}"
+    )
+    for step in result.steps:
+        print(
+            f"  step {step.step_index}: {step.action} "
+            f"tool={step.tool_name or '-'} ok={step.ok} ({step.observation_summary})"
+        )
+    return 0 if result.valid else 1
+
+
+def _cmd_evaluate_agent(args: argparse.Namespace) -> int:
+    runtime, pipeline = _build_tool_runtime(args)
+    chat_client = (
+        pipeline.generator if isinstance(pipeline.generator, OpenAICompatibleGenerator) else None
+    )
+    audit_verifier = _make_entailment_verifier(
+        args.audit_verifier, pipeline.generator, args.terminology
+    )
+    agent = ToolUseAgent(
+        runtime=runtime,
+        chat_client=chat_client,
+        fallback_generator=EvidencePreviewGenerator() if not args.no_fallback else None,
+        entailment_verifier=pipeline.entailment_verifier,
+        max_steps=args.max_steps,
+        max_repair_attempts=args.max_repair_attempts,
+        enable_injection_guard=args.injection_guard,
+        abstain_on_entailment_failure=args.abstain_on_failure,
+    )
+    result = evaluate_agent(
+        args.questions,
+        runtime=runtime,
+        agent=agent,
+        audit_verifier=audit_verifier,
+        mode=args.mode,
+    )
+    result["configuration"] = {
+        "retrieval_mode": args.mode,
+        "generator": args.generator,
+        "max_steps": args.max_steps,
+        "injection_guard": args.injection_guard,
+        "abstain_on_failure": args.abstain_on_failure,
+        "audit_verifier": args.audit_verifier,
+    }
+    write_evaluation(args.output, result)
+    print(json.dumps(result["metrics"], ensure_ascii=False, indent=2))
+    print(f"Detailed agent results -> {args.output}")
+    return 0
+
+
 def _add_retrieval_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--chunks", type=_path, default=DEFAULT_CHUNKS)
     parser.add_argument("--terminology", type=_path, default=DEFAULT_TERMINOLOGY)
@@ -549,6 +692,87 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--abstain-on-failure", action="store_true")
     serve_parser.add_argument("--enable-dense", action="store_true")
     serve_parser.set_defaults(function=_cmd_serve, mode="bm25-expanded")
+
+    mcp_parser = subparsers.add_parser(
+        "mcp", help="run the standard MCP (JSON-RPC 2.0 over stdio) read-only tool server"
+    )
+    _add_retrieval_options(mcp_parser)
+    mcp_parser.add_argument("--manifest", type=_path, default=DEFAULT_MANIFEST)
+    mcp_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    mcp_parser.add_argument("--generation-config", type=_path, default=DEFAULT_GENERATION)
+    mcp_parser.add_argument(
+        "--generator", choices=["evidence", "openai-compatible"], default="evidence"
+    )
+    mcp_parser.add_argument("--endpoint", default=None)
+    mcp_parser.add_argument("--generation-model", default=None)
+    mcp_parser.add_argument("--enable-dense", action="store_true")
+    mcp_parser.set_defaults(function=_cmd_mcp, mode="bm25-expanded", injection_guard=True)
+
+    agent_ask_parser = subparsers.add_parser(
+        "agent-ask", help="answer a question via the bounded multi-step Tool-Use Agent"
+    )
+    _add_retrieval_options(agent_ask_parser)
+    agent_ask_parser.add_argument("query")
+    agent_ask_parser.add_argument("--manifest", type=_path, default=DEFAULT_MANIFEST)
+    agent_ask_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    agent_ask_parser.add_argument("--generation-config", type=_path, default=DEFAULT_GENERATION)
+    agent_ask_parser.add_argument(
+        "--generator", choices=["evidence", "openai-compatible"], default="evidence"
+    )
+    agent_ask_parser.add_argument("--endpoint", default=None)
+    agent_ask_parser.add_argument("--generation-model", default=None)
+    agent_ask_parser.add_argument("--max-steps", type=int, default=4)
+    agent_ask_parser.add_argument("--max-repair-attempts", type=int, default=1)
+    agent_ask_parser.add_argument(
+        "--entailment", choices=["off", "lexical", "hybrid-judge"], default="lexical"
+    )
+    agent_ask_parser.add_argument("--no-fallback", action="store_true")
+    agent_ask_parser.add_argument(
+        "--no-injection-guard", dest="injection_guard", action="store_false"
+    )
+    agent_ask_parser.add_argument("--abstain-on-failure", action="store_true")
+    agent_ask_parser.add_argument("--enable-dense", action="store_true")
+    agent_ask_parser.add_argument("--json", action="store_true")
+    agent_ask_parser.set_defaults(
+        function=_cmd_agent_ask, mode="bm25-expanded", injection_guard=True
+    )
+
+    agent_eval_parser = subparsers.add_parser(
+        "evaluate-agent",
+        help="evaluate Tool-Use Agent routing, schema validity, guardrails, and grounding",
+    )
+    _add_retrieval_options(agent_eval_parser)
+    agent_eval_parser.add_argument("--questions", type=_path, default=DEFAULT_AGENT_CASES)
+    agent_eval_parser.add_argument("--manifest", type=_path, default=DEFAULT_MANIFEST)
+    agent_eval_parser.add_argument("--policy", type=_path, default=DEFAULT_ANSWER_POLICY)
+    agent_eval_parser.add_argument("--generation-config", type=_path, default=DEFAULT_GENERATION)
+    agent_eval_parser.add_argument(
+        "--generator", choices=["evidence", "openai-compatible"], default="evidence"
+    )
+    agent_eval_parser.add_argument("--endpoint", default=None)
+    agent_eval_parser.add_argument("--generation-model", default=None)
+    agent_eval_parser.add_argument("--max-steps", type=int, default=4)
+    agent_eval_parser.add_argument("--max-repair-attempts", type=int, default=1)
+    agent_eval_parser.add_argument(
+        "--entailment", choices=["off", "lexical", "hybrid-judge"], default="lexical"
+    )
+    agent_eval_parser.add_argument(
+        "--audit-verifier", choices=["lexical", "hybrid-judge"], default="lexical"
+    )
+    agent_eval_parser.add_argument("--no-fallback", action="store_true")
+    agent_eval_parser.add_argument(
+        "--no-injection-guard", dest="injection_guard", action="store_false"
+    )
+    agent_eval_parser.add_argument("--abstain-on-failure", action="store_true")
+    agent_eval_parser.add_argument("--enable-dense", action="store_true")
+    agent_eval_parser.add_argument(
+        "--output",
+        type=_path,
+        default=PROJECT_ROOT / "artifacts" / "evaluation-agent.json",
+    )
+    agent_eval_parser.set_defaults(
+        function=_cmd_evaluate_agent, mode="bm25-expanded", injection_guard=True
+    )
     return parser
 
 
